@@ -1,0 +1,14 @@
+{
+  "entities": "entities",
+  "models": {
+    "provider": "none"
+  },
+  "notify": [
+    "file"
+  ],
+  "commit": false,
+  "plugins": [
+    "plugins/hello.mjs",
+    "plugins/big-costs.mjs"
+  ]
+}

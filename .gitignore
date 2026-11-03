@@ -1,0 +1,4 @@
+node_modules/
+*.tmp
+# Real books never live in this repository.
+books/

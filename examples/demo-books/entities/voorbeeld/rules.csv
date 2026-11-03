@@ -1,0 +1,3 @@
+match,direction,btw_type,vat_rate,bank,category,status,note
+Klant Een,income,binnenland,21,match,omzet,approved,Dutch client; 21%
+Cloudco,expense,import,,match,software,approved,US hosting -> 4a

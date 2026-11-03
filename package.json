@@ -1,0 +1,42 @@
+{
+  "name": "filing-machine",
+  "version": "0.2.0",
+  "description": "Dutch BTW bookkeeping from bank statements and invoices, as plain files, with a daily agent that reads and a person who approves",
+  "keywords": [
+    "btw",
+    "vat",
+    "bookkeeping",
+    "netherlands",
+    "accounting",
+    "agent",
+    "invoices",
+    "plain-text-accounting"
+  ],
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joelliewweiyi-del/filing-machine.git"
+  },
+  "homepage": "https://github.com/joelliewweiyi-del/filing-machine",
+  "bin": {
+    "fm": "bin/fm.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "docs",
+    "examples",
+    "README.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --import ./scripts/tmpdir.mjs --test"
+  }
+}

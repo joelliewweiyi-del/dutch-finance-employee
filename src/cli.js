@@ -1,0 +1,295 @@
+// fm: the filing machine on the command line. Every command takes an entity folder.
+import fs from "node:fs"
+import path from "node:path"
+import crypto from "node:crypto"
+import { initEntity, loadEntity, saveLedger } from "./entity.js"
+import { importFile } from "./import/index.js"
+import { upsert } from "./store.js"
+import { classify, readRules, writeRules } from "./rules.js"
+import { matchAll } from "./match.js"
+import { computeReturn, quarterRange } from "./btw.js"
+import { renderReport } from "./report.js"
+import { watch, quarterOf, previousQuarter, bankCoveredUntil } from "./watch.js"
+import { renderDashboard } from "./dashboard.js"
+import { runModules } from "./modules/index.js"
+
+const HELP = `fm — Dutch BTW bookkeeping from bank statements and invoices
+
+  fm init <dir> --name "<company>" [--kvk N] [--btw NL...B01] [--start YYYY-MM-DD]
+  fm import <dir> <file>...      bank statement (ING CSV/PDF, Qonto JSON) or bookings (CSV, TaxHacker dump)
+  fm classify <dir>              give bookings a BTW type from rules.csv
+  fm match <dir>                 link bank lines to bookings
+  fm report <dir> --quarter 2026-Q3 [--out file]
+  fm watch <dir> [--today YYYY-MM-DD]
+  fm run <dir> [--today YYYY-MM-DD]   import the inbox, classify, match, write reports, watch
+  fm approve <dir> "<match>"...  approve the rules with this match text (you checked them)
+  fm filed <dir> 2026-Q3 --date YYYY-MM-DD   record that a return is filed
+  fm dismiss <dir> <key>...      silence a message you checked (the key is in the run output)
+  fm dashboard <dir>... --out books.html [--today YYYY-MM-DD]   one page for all companies
+
+The agent, over a books folder with finance.config.json and one folder per company:
+
+  fm agent init <books>          create finance.config.json and entities/
+  fm agent run <books> [--no-model] [--no-commit] [--quiet] [--today YYYY-MM-DD]
+                                 the daily run: fetch, import, read, propose, watch, dashboard
+  fm agent schedule <books> [--install]   print (or register) the daily task
+  fm agent review <books> [--port 4377] [--open]   approve what the model read, next to the document
+
+Exit code 0 means done. 1 means an error. Output of run and watch is JSON.`
+
+function args(argv) {
+  const pos = []
+  const opt = {}
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i].startsWith("--")) opt[argv[i].slice(2)] = argv[i + 1]?.startsWith("--") || argv[i + 1] === undefined ? true : argv[++i]
+    else pos.push(argv[i])
+  }
+  return { pos, opt }
+}
+
+function today(opt) {
+  return opt.today || new Date().toISOString().slice(0, 10)
+}
+
+function sameBytes(a, b) {
+  const h = (f) => crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex")
+  return h(a) === h(b)
+}
+
+/** A free name in `dir` for `file`: its own name, or name-2, name-3... A file with equal bytes is reused. */
+export function placeFor(dir, file) {
+  const ext = path.extname(file)
+  const base = path.basename(file, ext)
+  for (let i = 1; ; i++) {
+    const dest = path.join(dir, i === 1 ? `${base}${ext}` : `${base}-${i}${ext}`)
+    if (!fs.existsSync(dest)) return { dest, exists: false }
+    if (sameBytes(dest, file)) return { dest, exists: true }
+  }
+}
+
+function importInto(e, file) {
+  const r = importFile(file)
+  if (r.kind === "bank") {
+    const added = upsert(e.p.bank, r.records, { fill: ["balance_after_cents", "counterparty_iban"] })
+    // Remember how far this account's data reaches, so a quiet end of month does not look incomplete.
+    if (r.coverage && !(e.config.coverage?.[r.coverage.account] >= r.coverage.until)) {
+      e.config.coverage = { ...(e.config.coverage || {}), [r.coverage.account]: r.coverage.until }
+      fs.writeFileSync(e.p.config, JSON.stringify(e.config, null, 2) + "\n")
+    }
+    return { file, format: r.format, ...added }
+  }
+  if (r.kind === "bookings") return { file, format: r.format, ...upsert(e.p.bookings, r.records) }
+  fs.mkdirSync(e.p.documents, { recursive: true })
+  const { dest, exists } = placeFor(e.p.documents, file)
+  if (!exists) fs.copyFileSync(file, dest)
+  return { file, format: r.format, document: path.relative(e.p.dir, dest).replace(/\\/g, "/"), ...(r.note ? { note: r.note } : {}) }
+}
+
+function refresh(dir) {
+  const e = loadEntity(dir)
+  // A listed document must be in the folder. A reference like taxhacker:<id> points elsewhere.
+  for (const b of e.bookings) {
+    const gone = (b.documents || []).filter((d) => !/^[a-z][a-z0-9+.-]+:/i.test(d) && !fs.existsSync(path.join(e.p.dir, d)))
+    if (gone.length) b.documents_missing = gone
+    else delete b.documents_missing
+  }
+  const c = classify(e.bookings, e.rules)
+  const m = matchAll(e.bank, e.bookings, e.rules)
+  saveLedger(e)
+  return { e, classify: c, match: m }
+}
+
+function unbookedDocuments(e) {
+  if (!fs.existsSync(e.p.documents)) return []
+  const used = new Set(e.bookings.flatMap((b) => b.documents || []))
+  return fs
+    .readdirSync(e.p.documents)
+    .filter((f) => !f.startsWith("."))
+    .map((f) => `documents/${f}`)
+    .filter((f) => !used.has(f))
+}
+
+function writeReport(e, quarter, t) {
+  const { from, to, due } = quarterRange(quarter)
+  const ret = computeReturn(e.bookings, { from, to })
+  const text = renderReport({ entity: e.config, quarter, due, ret, bankLines: e.bank, bookings: e.bookings, today: t, coveredUntil: bankCoveredUntil(e.config, e.bank) })
+  fs.mkdirSync(e.p.reports, { recursive: true })
+  const file = path.join(e.p.reports, `btw-${quarter}.md`)
+  fs.writeFileSync(file, text, "utf8")
+  return { quarter, file, final: ret.final, open: ret.issues.length, "5c": ret["5c"] }
+}
+
+/** Run the modules and write each one's report to reports/<name>.md. */
+function writeModules(e, t, extra) {
+  const results = runModules(e, t, { coveredUntil: bankCoveredUntil(e.config, e.bank), extra })
+  fs.mkdirSync(e.p.reports, { recursive: true })
+  for (const m of results) if (m.markdown) fs.writeFileSync(path.join(e.p.reports, `${m.name}.md`), m.markdown + "\n", "utf8")
+  return results
+}
+
+/**
+ * One entity: import the inbox, classify, match, write the reports, run the watch list and the
+ * modules. `extra` are modules from plugins.
+ */
+export function runEntity(dir, t, { extra = [] } = {}) {
+  const e0 = loadEntity(dir)
+  const imported = []
+  if (fs.existsSync(e0.p.inbox)) {
+    fs.mkdirSync(e0.p.done, { recursive: true })
+    for (const f of fs.readdirSync(e0.p.inbox).sort()) {
+      if (["placed.jsonl", "read-failures.json"].includes(f)) continue
+      const full = path.join(e0.p.inbox, f)
+      if (!fs.statSync(full).isFile() || f.startsWith(".")) continue
+      try {
+        imported.push(importInto(e0, full))
+        const { dest, exists } = placeFor(e0.p.done, full)
+        if (exists) fs.rmSync(full)
+        else fs.renameSync(full, dest)
+      } catch (err) {
+        imported.push({ file: full, error: err.message })
+      }
+    }
+  }
+  const { e, classify: c, match } = refresh(dir)
+  const reports = [previousQuarter(quarterOf(t)), quarterOf(t)]
+    .filter((q) => !e.config.start || quarterRange(q).to >= e.config.start)
+    .map((q) => writeReport(e, q, t))
+  const result = {
+    entity: e.config.name,
+    today: t,
+    imported,
+    bank_lines: e.bank.length,
+    bookings: e.bookings.length,
+    match,
+    unknown_counterparties: c.unknown,
+    unbooked_documents: unbookedDocuments(e),
+    reports,
+    messages: [],
+    modules: [],
+  }
+  const modules = writeModules(e, t, extra)
+  result.messages = [...watch(e, t), ...modules.flatMap((m) => m.messages)]
+  result.modules = modules.map(({ name, title, data, error, messages }) => ({ name, title, data, ...(error ? { error } : {}), messages: messages.length }))
+  return result
+}
+
+/** One page for all companies. A folder without entity.json shows as "not set up". */
+export function writeDashboard(dirs, out, t) {
+  const list = dirs.map((d) => {
+    const label = path.basename(path.resolve(d))
+    if (!fs.existsSync(path.join(d, "entity.json"))) return { dir: d, label, e: null }
+    return { dir: d, label, e: refresh(d).e }
+  })
+  fs.writeFileSync(out, renderDashboard(list, t), "utf8")
+}
+
+// Loaded on demand: the agent imports this file.
+async function agent(sub, books, opt) {
+  if (!books) throw new Error("give the books folder")
+  if (sub === "init") {
+    const { initBooks } = await import("./agent/config.js")
+    return console.log(`created ${initBooks(books)}`)
+  }
+  if (sub === "run") {
+    const { runAgent } = await import("./agent/run.js")
+    const r = await runAgent(books, { today: opt.today, noModel: Boolean(opt["no-model"]), noCommit: Boolean(opt["no-commit"]), quiet: Boolean(opt.quiet) })
+    console.log(`run ${r.status}, ${r.messages.length} message(s)`)
+    for (const x of r.errors) console.log(`error: ${x}`)
+    for (const x of r.messages) console.log(`message: ${x}`)
+    if (r.notify_failed) console.log(`warning: the ${r.notify_failed} notification failed; the outbox has the messages`)
+    if (r.errors.length) process.exitCode = 1
+    return
+  }
+  if (sub === "review") {
+    const { startReview, openBrowser } = await import("./agent/review.js")
+    const r = await startReview(books, { port: opt.port ? Number(opt.port) : 4377 })
+    console.log(`review: ${r.url}
+Stop with Ctrl+C.`)
+    if (opt.open) openBrowser(r.url)
+    return new Promise(() => {})
+  }
+  if (sub === "schedule") {
+    const { scheduleCommand, installSchedule } = await import("./agent/schedule.js")
+    if (opt.install) return console.log(`registered:
+${installSchedule(books).text}`)
+    return console.log(scheduleCommand(books).text)
+  }
+  throw new Error(`unknown agent command ${sub}: use init, run, review or schedule`)
+}
+
+export async function main(argv) {
+  const { pos, opt } = args(argv)
+  const [cmd, dir, ...rest] = pos
+  if (!cmd || cmd === "help" || opt.help) return console.log(HELP)
+  if (cmd === "agent") return agent(dir, rest[0], opt)
+  if (!dir) throw new Error("give the entity folder")
+
+  switch (cmd) {
+    case "init": {
+      if (!opt.name) throw new Error("--name is required")
+      initEntity(dir, { name: opt.name, kvk: opt.kvk || "", btw_id: opt.btw || "", start: opt.start || "" })
+      return console.log(`created ${dir}`)
+    }
+    case "import": {
+      const e = loadEntity(dir)
+      for (const f of rest) console.log(JSON.stringify(importInto(e, f)))
+      return
+    }
+    case "classify": {
+      const { classify: c } = refresh(dir)
+      return console.log(JSON.stringify(c, null, 2))
+    }
+    case "match": {
+      const { match } = refresh(dir)
+      return console.log(JSON.stringify(match, null, 2))
+    }
+    case "report": {
+      if (!opt.quarter) throw new Error("--quarter is required, e.g. 2026-Q3")
+      const { e } = refresh(dir)
+      const r = writeReport(e, opt.quarter, today(opt))
+      if (opt.out) fs.copyFileSync(r.file, opt.out)
+      return console.log(fs.readFileSync(r.file, "utf8"))
+    }
+    case "watch": {
+      const { e } = refresh(dir)
+      return console.log(JSON.stringify(watch(e, today(opt)), null, 2))
+    }
+    case "run":
+      return console.log(JSON.stringify(runEntity(dir, today(opt)), null, 2))
+    case "approve": {
+      const e = loadEntity(dir)
+      const rules = readRules(e.p.rules)
+      for (const m of rest) {
+        const hit = rules.filter((r) => r.match.toLowerCase() === m.toLowerCase())
+        if (!hit.length) throw new Error(`no rule with match "${m}" in ${e.p.rules}`)
+        for (const r of hit) r.status = "approved"
+      }
+      writeRules(e.p.rules, rules)
+      const { classify: c } = refresh(dir)
+      return console.log(JSON.stringify({ approved: rest, bookings_changed: c.changed }))
+    }
+    case "dismiss": {
+      if (!rest.length) throw new Error("give the key of the message, e.g. payables:double:bank_a+bank_b")
+      const e = loadEntity(dir)
+      e.config.dismissed = [...new Set([...(e.config.dismissed || []), ...rest])]
+      fs.writeFileSync(e.p.config, JSON.stringify(e.config, null, 2) + "\n")
+      return console.log(`${e.config.name}: dismissed ${rest.join(", ")}`)
+    }
+    case "filed": {
+      const [quarter] = rest
+      quarterRange(quarter)
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(opt.date || "")) throw new Error("--date YYYY-MM-DD is required: the day the return was filed")
+      const e = loadEntity(dir)
+      e.config.filed = { ...(e.config.filed || {}), [quarter]: opt.date }
+      fs.writeFileSync(e.p.config, JSON.stringify(e.config, null, 2) + "\n")
+      return console.log(`${e.config.name}: ${quarter} filed on ${opt.date}`)
+    }
+    case "dashboard": {
+      if (!opt.out) throw new Error("--out is required, e.g. --out books.html")
+      writeDashboard([dir, ...rest], opt.out, today(opt))
+      return console.log(`wrote ${opt.out}`)
+    }
+    default:
+      throw new Error(`unknown command ${cmd}\n\n${HELP}`)
+  }
+}

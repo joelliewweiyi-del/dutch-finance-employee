@@ -1,0 +1,51 @@
+# Changelog
+
+All notable changes. Dates are when the version was cut.
+
+## Unreleased
+
+- Inbox imports leave the agent's `placed.jsonl` and `read-failures.json` state files in place.
+- Failed reads count once per date and park on the third date, with a message instead of an error.
+- Missing Qonto and Jev keys are reported; a missing Jev key disables the second check.
+- Claims list costs not found in the bank, with an exact total and a possible private-payment message.
+- Added regression tests for state files, parked reads, missing keys and claims candidates.
+- Documented parked reads, missing-key messages and the claims report's new section.
+
+## 0.2.0, unreleased
+
+The engine gets a daily agent on top, and finance functions beyond the BTW return.
+
+### Added
+
+- `fm agent init | run | review | schedule`: one daily run over a folder of companies. See
+  [docs/agent.md](docs/agent.md).
+- Intake: one folder for all companies. Code places a document by BTW id, KvK, IBAN or name; the
+  model chooses only when code finds nothing, and a person confirms its choice.
+- Reading with a model (`claude-cli` built in, others as a plugin). Scans travel inside the
+  message; the model has no tools.
+- The gate: a second judge on every reading (Jev through OpenRouter). Scans are checked against a
+  copy of their text made in a separate call.
+- Checks against the books on every reading: already booked, a date read the wrong way round, a
+  date outside the books, the company itself as the counterparty, a company the model chose.
+- Review screen (`fm agent review`): each document next to what was read, with Approve and
+  Reject. Local only, token-protected.
+- Rule proposals for unknown counterparties, always `proposed` until a person approves.
+- Qonto fetch, desktop notification, an outbox file, an optional git commit, a schedule.
+- Plugins: modules, a gate, a model, a notifier, and steps before and after a run.
+- Modules: `duplicates`, `subscriptions`, `payables`, `receivables`, `claims`, `pnl`, `cash`. See
+  [docs/modules.md](docs/modules.md).
+- `fm dismiss`: silence a message a person checked.
+- Bookings CSV: optional `paid_by` and `claim` columns.
+
+### Fixed
+
+- ING PDF: the closing balance lands on the last line of the statement.
+- A bank balance older than 14 days is shown with its date and never projected.
+- The review screen shows a PDF at the width of its frame, without the page list.
+- A test run leaves no temporary folders behind (`npm test`).
+
+## 0.1.0, 6 October 2026
+
+The engine: the Dutch BTW return in integer cents from bank lines and bookings. Imports for ING
+(CSV and PDF), Qonto, a bookings CSV and TaxHacker; rules; the matcher; the watch list; the
+report and the dashboard.

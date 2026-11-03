@@ -1,0 +1,4 @@
+"Date";"Name / Description";"Account";"Counterparty";"Code";"Debit/credit";"Amount (EUR)";"Transaction type";"Notifications";"Resulting balance";"Tag"
+"20260915";"Klant Een BV";"NL00INGB0000000001";"NL00RABO0000000002";"OV";"Credit";"1210,00";"Transfer";"Name: Klant Een BV Description: 2026-001";"1185,00";""
+"20260905";"Cloudco Inc";"NL00INGB0000000001";"";"BA";"Debit";"20,00";"Payment terminal";"Card sequence no.: 001";"-25,00";""
+"20260903";"Onbekende Winkel";"NL00INGB0000000001";"";"BA";"Debit";"5,00";"Payment terminal";"Card sequence no.: 001";"-5,00";""
