@@ -1,4 +1,6 @@
-# filing-machine
+# dutch-finance-employee
+
+A finance employee for small Dutch companies that does the prep work and never signs: it books, matches and computes, and a person files and pays. Formerly `filing-machine`; the command is still `fm`.
 
 Dutch BTW bookkeeping for small companies, as plain files. Bank statements and invoices go in.
 The figures for the quarterly *aangifte omzetbelasting* come out, per rubriek, with every number

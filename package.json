@@ -1,5 +1,5 @@
 {
-  "name": "filing-machine",
+  "name": "dutch-finance-employee",
   "version": "0.2.0",
   "description": "Dutch BTW bookkeeping from bank statements and invoices, as plain files, with a daily agent that reads and a person who approves",
   "keywords": [
@@ -16,9 +16,9 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/joelliewweiyi-del/filing-machine.git"
+    "url": "git+https://github.com/joelliewweiyi-del/dutch-finance-employee.git"
   },
-  "homepage": "https://github.com/joelliewweiyi-del/filing-machine",
+  "homepage": "https://github.com/joelliewweiyi-del/dutch-finance-employee",
   "bin": {
     "fm": "bin/fm.js"
   },

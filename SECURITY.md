@@ -1,6 +1,6 @@
 # Security
 
-filing-machine handles a company's books: bank lines, invoices and tax figures. Please report a
+dutch-finance-employee handles a company's books: bank lines, invoices and tax figures. Please report a
 weakness privately, through "Report a vulnerability" on the repository's Security tab. Do not open
 a public issue for it. Expect an answer within a week.
 

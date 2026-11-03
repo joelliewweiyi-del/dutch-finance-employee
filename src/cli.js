@@ -1,4 +1,4 @@
-// fm: the filing machine on the command line. Every command takes an entity folder.
+// fm: dutch-finance-employee on the command line. Every command takes an entity folder.
 import fs from "node:fs"
 import path from "node:path"
 import crypto from "node:crypto"

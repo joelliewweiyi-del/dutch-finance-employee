@@ -1,6 +1,6 @@
 # Architecture
 
-The filing machine is a finance employee for small companies, built so that anyone can run it on
+dutch-finance-employee is a finance employee for small companies, built so that anyone can run it on
 their own books and extend it without changing its core.
 
 ## The flow
