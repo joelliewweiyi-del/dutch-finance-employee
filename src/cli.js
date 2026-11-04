@@ -15,11 +15,11 @@ import { runModules } from "./modules/index.js"
 
 const HELP = `fm — Dutch BTW bookkeeping from bank statements and invoices
 
-  fm init <dir> --name "<company>" [--kvk N] [--btw NL...B01] [--start YYYY-MM-DD]
+  fm init <dir> --name "<company>" [--kvk N] [--btw NL...B01] [--start YYYY-MM-DD] [--lang en]
   fm import <dir> <file>...      bank statement (ING CSV/PDF, Qonto JSON) or bookings (CSV, TaxHacker dump)
   fm classify <dir>              give bookings a BTW type from rules.csv
   fm match <dir>                 link bank lines to bookings
-  fm report <dir> --quarter 2026-Q3 [--out file]
+  fm report <dir> --quarter 2026-Q3 [--out file] [--lang en]   reports are Dutch unless entity.json has "lang": "en"
   fm watch <dir> [--today YYYY-MM-DD]
   fm run <dir> [--today YYYY-MM-DD]   import the inbox, classify, match, write reports, watch
   fm approve <dir> "<match>"...  approve the rules with this match text (you checked them)
@@ -109,10 +109,10 @@ function unbookedDocuments(e) {
     .filter((f) => !used.has(f))
 }
 
-function writeReport(e, quarter, t) {
+function writeReport(e, quarter, t, lang = e.config.lang) {
   const { from, to, due } = quarterRange(quarter)
   const ret = computeReturn(e.bookings, { from, to })
-  const text = renderReport({ entity: e.config, quarter, due, ret, bankLines: e.bank, bookings: e.bookings, today: t, coveredUntil: bankCoveredUntil(e.config, e.bank) })
+  const text = renderReport({ entity: e.config, quarter, due, ret, bankLines: e.bank, bookings: e.bookings, today: t, coveredUntil: bankCoveredUntil(e.config, e.bank), lang })
   fs.mkdirSync(e.p.reports, { recursive: true })
   const file = path.join(e.p.reports, `btw-${quarter}.md`)
   fs.writeFileSync(file, text, "utf8")
@@ -227,7 +227,7 @@ export async function main(argv) {
   switch (cmd) {
     case "init": {
       if (!opt.name) throw new Error("--name is required")
-      initEntity(dir, { name: opt.name, kvk: opt.kvk || "", btw_id: opt.btw || "", start: opt.start || "" })
+      initEntity(dir, { name: opt.name, kvk: opt.kvk || "", btw_id: opt.btw || "", start: opt.start || "", ...(opt.lang ? { lang: opt.lang } : {}) })
       return console.log(`created ${dir}`)
     }
     case "import": {
@@ -246,7 +246,7 @@ export async function main(argv) {
     case "report": {
       if (!opt.quarter) throw new Error("--quarter is required, e.g. 2026-Q3")
       const { e } = refresh(dir)
-      const r = writeReport(e, opt.quarter, today(opt))
+      const r = writeReport(e, opt.quarter, today(opt), opt.lang || e.config.lang)
       if (opt.out) fs.copyFileSync(r.file, opt.out)
       return console.log(fs.readFileSync(r.file, "utf8"))
     }

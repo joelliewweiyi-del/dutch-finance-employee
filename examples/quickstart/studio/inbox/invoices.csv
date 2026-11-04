@@ -1,0 +1,9 @@
+date,direction,counterparty,description,invoice_number,total,vat,vat_rate,btw_type,document,due_date
+2026-07-31,income,Klant Een B.V.,Website design July,2026-014,"4840,00","840,00",21,,documents/2026-014.pdf,2026-08-30
+2026-09-15,income,Beispiel GmbH,Logo design,2026-016,"2500,00",0,,,documents/2026-016.pdf,2026-10-15
+2026-07-01,expense,Flexplek Voorbeeld B.V.,Desk July to September,F-2026-301,"1270,50","220,50",21,,documents/flexplek-q3.pdf,
+2026-07-03,expense,Cloudco Inc,Hosting July,CC-202607,"20,00",0,,,documents/cloudco-2026-07.pdf,
+2026-08-03,expense,Cloudco Inc,Hosting August,CC-202608,"20,00",0,,,documents/cloudco-2026-08.pdf,
+2026-09-03,expense,Cloudco Inc,Hosting September,CC-202609,"20,00",0,,,documents/cloudco-2026-09.pdf,
+2026-08-12,expense,Fontware Ltd,Font licence,FW-8812,"150,00",0,,,documents/fontware-8812.pdf,
+2026-09-08,expense,Drukkerij Voorbeeld,Business cards,5521,"242,00","42,00",21,,documents/drukkerij-5521.pdf,

@@ -1,0 +1,46 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 508 >>
+stream
+BT
+/F1 11 Tf
+14 TL
+60 780 Td
+(INVOICE 2026-014) Tj T*
+(Voorbeeld Studio B.V. - Voorbeeldstraat 1 - 1234 AB Voorbeeld) Tj T*
+(KvK 00000000 - BTW NL000000000B01 - IBAN NL00INGB0000000001) Tj T*
+() Tj T*
+(Bill to: Klant Een B.V., Klantlaan 2, 5678 CD Klantdorp, Netherlands) Tj T*
+(Invoice date: 31-07-2026   Due: 30-08-2026) Tj T*
+() Tj T*
+(Website design, July 2026          EUR 4.000,00) Tj T*
+(BTW 21%                            EUR   840,00) Tj T*
+(Total                              EUR 4.840,00) Tj T*
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000800 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+897
+%%EOF

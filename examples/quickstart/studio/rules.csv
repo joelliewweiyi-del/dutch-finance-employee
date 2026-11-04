@@ -1,0 +1,9 @@
+match,direction,btw_type,vat_rate,bank,category,status,note
+Klant Een,income,binnenland,21,match,revenue,approved,Dutch client: 1a
+Beispiel GmbH,income,icl_verwerving,,match,revenue,approved,EU business client: 3b
+Flexplek,expense,binnenland,21,match,office,approved,Dutch BTW: deducted in 5b
+Cloudco,expense,import,,match,software,approved,US hosting: 4a and 5b
+Fontware,expense,icl_verwerving,,match,software,approved,Irish supplier: 4b and 5b
+Drukkerij,expense,binnenland,21,match,printing,proposed,new supplier: check before you approve
+Belastingdienst,any,geen,,ignore,,approved,tax payments need no invoice
+Kosten zakelijk,expense,geen,,ignore,,approved,ING bank charges

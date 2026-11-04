@@ -28,11 +28,11 @@ export function paths(dir) {
   }
 }
 
-export function initEntity(dir, { name, kvk = "", btw_id = "", start = "" }) {
+export function initEntity(dir, { name, kvk = "", btw_id = "", start = "", lang }) {
   const p = paths(dir)
   if (fs.existsSync(p.config)) throw new Error(`${p.config} exists already`)
   for (const d of [p.inbox, p.documents, p.reports, path.dirname(p.bank)]) fs.mkdirSync(d, { recursive: true })
-  fs.writeFileSync(p.config, JSON.stringify({ name, kvk, btw_id, start, accounts: [] }, null, 2) + "\n")
+  fs.writeFileSync(p.config, JSON.stringify({ name, kvk, btw_id, start, accounts: [], ...(lang ? { lang } : {}) }, null, 2) + "\n")
   fs.writeFileSync(p.rules, "match,direction,btw_type,vat_rate,bank,category,status,note\n")
   return p
 }

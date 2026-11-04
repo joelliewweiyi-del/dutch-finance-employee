@@ -1,0 +1,47 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 546 >>
+stream
+BT
+/F1 11 Tf
+14 TL
+60 780 Td
+(INVOICE 2026-016) Tj T*
+(Voorbeeld Studio B.V. - Voorbeeldstraat 1 - 1234 AB Voorbeeld) Tj T*
+(KvK 00000000 - BTW NL000000000B01 - IBAN NL00INGB0000000001) Tj T*
+() Tj T*
+(Bill to: Beispiel GmbH, Musterstrasse 3, 10115 Berlin, Germany) Tj T*
+(Customer VAT number: DE000000000) Tj T*
+(Invoice date: 15-09-2026   Due: 15-10-2026) Tj T*
+() Tj T*
+(Logo design                        EUR 2.500,00) Tj T*
+(VAT 0% - reverse charge, Article 196 VAT Directive) Tj T*
+(Total                              EUR 2.500,00) Tj T*
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000838 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+935
+%%EOF

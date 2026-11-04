@@ -1,0 +1,14 @@
+{
+  "name": "Voorbeeld Studio B.V.",
+  "kvk": "00000000",
+  "btw_id": "NL000000000B01",
+  "start": "2026-07-01",
+  "accounts": [
+    {
+      "bank": "ing",
+      "iban": "NL00INGB0000000001"
+    }
+  ],
+  "context": "an invented design studio, used to demonstrate dutch-finance-employee",
+  "lang": "en"
+}
