@@ -11,6 +11,11 @@ All notable changes. Dates are when the version was cut.
   The figures are the same; Dutch stays the default.
 - A return stays a draft while money came in with no sales invoice booked, and while a document
   the model read waits for review. Before, such a quarter could show "ready to file".
+- Exempt sales (`vrijgesteld`) are on no box, as the 2026 Belastingdienst guide says. They were in 1e.
+- A sale at 21% or 9% whose BTW is not that rate of its turnover (more than 1 cent per 100 euros
+  off) is an open point. So is a cost whose amounts imply the other Dutch rate. Both were missed
+  when the implied rate was within half a point.
+- A review row with an impossible date (2026-00-15) keeps every quarter a draft.
 - `examples/quickstart`: an invented company with one quarter, from bank CSV and invoices to the
   return, in five minutes. A test runs it.
 - Inbox imports leave the agent's `placed.jsonl` and `read-failures.json` state files in place.

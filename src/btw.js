@@ -8,7 +8,8 @@
 //                   A sale to an EU business goes to 3b.
 //   import          A cost from outside the EU (often a reverse-charged service) goes to 4a and 5b.
 //   export          A sale outside the EU, or not taxed in NL, goes to 1e.
-//   vrijgesteld     Exempt. A sale goes to 1e for TaxHacker compatibility; a cost has no BTW effect.
+//   vrijgesteld     Exempt. On no box: "Leveringen ... die onder een vrijstelling vallen, hoeft u niet
+//                   aan te geven" (Toelichting btw-aangifte 2026, 1e). A cost has no BTW effect either.
 //   buitenlandse_btw  A cost abroad that charged foreign VAT (French hotel, Danish taxi).
 //                   That VAT is never deductible in the Dutch return. No effect.
 //   niet_aftrekbaar  Dutch BTW on the invoice that may not be deducted: an invoice not in the
@@ -42,6 +43,14 @@ export function quarterRange(q) {
   const dueMonth = lastMonth + 1
   const due = new Date(Date.UTC(y, dueMonth, 0))
   return { from, to, due: due.toISOString().slice(0, 10) }
+}
+
+/** True for a calendar date written YYYY-MM-DD; 2026-00-15 and 2026-02-30 are not. */
+function realDate(d) {
+  const m = typeof d === "string" && /^(\d{4})-(\d{2})-(\d{2})$/.exec(d)
+  if (!m) return false
+  const t = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))
+  return t.getUTCFullYear() === +m[1] && t.getUTCMonth() === +m[2] - 1 && t.getUTCDate() === +m[3]
 }
 
 /** The Dutch rate a document's own amounts imply (21 or 9), or 0 when they fit neither. */
@@ -104,6 +113,10 @@ export function computeReturn(bookings, { from, to }, { bank = [], pending = [] 
             issues.push({ kind: "rate", id: b.id, text: `${label}: rate ${b.vat_rate}% but the amounts imply ${implied}%` })
           if (b.vat_rate && b.vat_cents && b.base_cents && !implied && [21, 9].includes(b.vat_rate))
             issues.push({ kind: "rate", id: b.id, text: `${label}: rate ${b.vat_rate}% but the amounts fit neither 21% nor 9%` })
+          // Within 0.5 points is not close enough: 214 on 1.000 at 21% is a misread. Rounding per
+          // invoice line can move the BTW by about a cent per 100 euros, no more.
+          if (rate && b.vat_cents && b.base_cents && [21, 9].includes(rate) && Math.abs(b.vat_cents - percentOf(b.base_cents, rate)) > Math.max(1, Math.ceil(Math.abs(b.base_cents) / 10000)))
+            issues.push({ kind: "rate", id: b.id, text: `${label}: BTW ${formatEUR(b.vat_cents)} is not ${rate}% of ${formatEUR(b.base_cents)} (that is ${formatEUR(percentOf(b.base_cents, rate))})` })
           if (b.vat_rate && !b.vat_cents && b.base_cents)
             issues.push({ kind: "rate", id: b.id, text: `${label}: rate ${b.vat_rate}% but the invoice shows no BTW` })
           if (b.vat_cents && !rate) {
@@ -121,7 +134,7 @@ export function computeReturn(bookings, { from, to }, { bank = [], pending = [] 
         case "vrijgesteld":
           if (b.vat_cents)
             issues.push({ kind: "vat_on_exempt", id: b.id, text: `${label}: a ${b.btw_type} sale shows BTW ${b.vat_cents} cents; that BTW would not reach the return` })
-          put(b.btw_type === "icl_verwerving" ? "3b" : "1e", b, b.base_cents, 0)
+          if (b.btw_type !== "vrijgesteld") put(b.btw_type === "icl_verwerving" ? "3b" : "1e", b, b.base_cents, 0)
           break
         case "import":
         case "buitenlandse_btw":
@@ -132,6 +145,11 @@ export function computeReturn(bookings, { from, to }, { bank = [], pending = [] 
           break
       }
     } else {
+      // A cost whose amounts imply the other Dutch rate was misread or misclassified. A receipt
+      // with mixed rates (9% and 21%) fits neither and is fine: its BTW is deducted as shown.
+      const implied = impliedRate(b)
+      if (b.vat_rate && implied && implied !== b.vat_rate && ["binnenland", "verlegd", "import", "icl_verwerving"].includes(b.btw_type))
+        issues.push({ kind: "rate", id: b.id, text: `${label}: rate ${b.vat_rate}% but the amounts imply ${implied}%` })
       switch (b.btw_type) {
         case "verlegd": {
           const t = selfAssessed(b)
@@ -179,7 +197,7 @@ export function computeReturn(bookings, { from, to }, { bank = [], pending = [] 
       issues.push({ kind: "unbooked_income", id: l.id, text: `${l.date} ${l.counterparty}: ${formatEUR(l.amount_cents)} came in, but no sales invoice is booked for it. Book the invoice, or give it a rule with bank "ignore" if it is no sale (own transfer, loan, refund)` })
   // A document the model read is not in the ledger until a person approves it. No clear date: it could be in any quarter.
   for (const p of pending)
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(p.date) || (p.date >= from && p.date <= to))
+    if (!realDate(p.date) || (p.date >= from && p.date <= to))
       issues.push({ kind: "pending_review", id: p.document, text: `${p.date || "no date"} ${p.document}: read by the model, waiting for your check in inbox/review` })
 
   const v5a = sum(["1a", "1b", "1c", "2a", "4a", "4b"], (k) => r[k].btw)

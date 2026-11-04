@@ -37,7 +37,7 @@ export function centsFromNumber(n) {
 export function percentOf(cents, rate) {
   const exact = (Math.abs(cents) * Math.round(rate * 1000)) / 100000
   const r = Math.floor(exact + 0.5 + 1e-9)
-  return cents < 0 ? -r : r
+  return cents < 0 && r ? -r : r
 }
 
 /** Format cents the Dutch way: 123456 -> "1.234,56". */
