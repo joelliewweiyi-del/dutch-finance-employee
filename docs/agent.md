@@ -73,8 +73,11 @@ Every key is optional. Missing keys take the default.
 | Key | Default | What |
 |---|---|---|
 | `entities` | `"entities"` | folder with one sub-folder per company |
-| `models.provider` | `"claude-cli"` | `"claude-cli"` uses the [Claude Code](https://docs.claude.com/en/docs/claude-code) CLI, headless, with every tool off. `"none"` switches steps 3 and 4 off |
-| `models.reader` / `vision` / `rules` | `"sonnet"` / `"haiku"` / `"sonnet"` | the model for text documents, for scans and photos, and for rule proposals |
+| `models.provider` | `"claude-cli"` | `"claude-cli"`: Claude Code CLI; `"codex-cli"`: Codex CLI with your ChatGPT plan, no API key; `"openai"`: any OpenAI-compatible chat-completions API; `"none"`: switch model judgment off |
+| `models.model` | unset | shared model for `"openai"` (required unless each used tier has an override) and `"codex-cli"` (unset uses your Codex default) |
+| `models.base_url` | `"https://api.openai.com/v1"` | API root for `"openai"`; the agent appends `/chat/completions` |
+| `models.secret` | `"openai:api-key"` | stored API key for `"openai"`; use `OPENAI_API_KEY_SECRET` in the environment or Windows Credential Manager |
+| `models.reader` / `vision` / `rules` | provider-dependent | overrides for text documents, scans and photos, and rule proposals; Claude defaults to `"sonnet"` / `"haiku"` / `"sonnet"`; Codex and OpenAI fall back to `models.model` |
 | `steps.fetch` / `intake` / `read` / `propose` / `dashboard` | all `true` | switch a step off |
 | `intake` | `"intake"` | the one folder for documents of every company |
 | `gate.provider` | `"none"` | `"jev"`: a second judge on every read (see The gate) |
@@ -175,3 +178,44 @@ made-up BTW type or a rule that does not match the name is dropped, a foreign cu
 confidence is flagged, and every rule lands as `proposed`. Text inside a document is treated as
 data. With `claude-cli` the model has no tools at all: a scan or photo is sent inside the
 message, so the model cannot open any other file.
+
+Choose one provider in `finance.config.json`. The existing Claude setup keeps its model defaults:
+
+```json
+{"models": {"provider": "claude-cli", "reader": "sonnet", "vision": "haiku", "rules": "sonnet"}}
+```
+
+For Codex, install the Codex CLI and sign in with your ChatGPT plan (`codex login`). Tested with
+Codex CLI 0.163. Leave the model unset to use Codex's built-in default, or set `models.model` and
+per-tier overrides:
+
+```json
+{"models": {"provider": "codex-cli"}}
+```
+
+Codex runs with no tools, in a fresh empty temporary folder that is removed after the call:
+`--ignore-user-config` keeps your own Codex plugins, MCP servers and hooks out of the run (your
+login still works), `-c features.shell_tool=false` takes the shell away, and the sandbox is
+read-only. Both switches matter: with either one missing, Codex listed the home folder when a
+prompt asked it to. Your own Codex settings, such as a default model, do not apply here; set
+`models.model` instead. Every answer is validated by code; a person approves every proposed
+rule and booking.
+
+For an OpenAI-compatible API, set `OPENAI_API_KEY_SECRET` outside the books folder. A custom
+secret name uses the same naming rule as Secrets above. The key is passed to a child Node
+process through its environment, never as a command argument or file. Use the endpoint's model
+names; these example names are placeholders:
+
+```json
+{"models": {"provider": "openai", "model": "example-text-model", "vision": "example-vision-model", "base_url": "https://api.example.invalid/v1", "secret": "openai:api-key"}}
+```
+
+OpenAI requests contain only the prompt and any attached image, with no tools offered. Both
+Codex and OpenAI accept JPEG and PNG attachments. For a PDF scan without text, save it as JPEG
+or PNG, or use `"claude-cli"`. PDFs with extracted text use the normal text prompt.
+
+To switch model judgment off:
+
+```json
+{"models": {"provider": "none"}}
+```

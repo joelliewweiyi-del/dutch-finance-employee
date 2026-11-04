@@ -16,7 +16,7 @@ export const DEFAULTS = {
   entities: "entities",
   // "claude-cli" asks the Claude Code CLI, headless, with every tool off. "none" switches the
   // model steps off; a plugin can also bring its own model (see plugins.js).
-  models: { provider: "claude-cli", reader: "sonnet", vision: "haiku", rules: "sonnet" },
+  models: { provider: "claude-cli" },
   steps: { fetch: true, intake: true, read: true, propose: true, dashboard: true },
   // One folder for documents of every company, relative to the books folder (see intake.js).
   intake: "intake",

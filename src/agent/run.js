@@ -18,7 +18,7 @@ import { spawnSync } from "node:child_process"
 import { runEntity, writeDashboard } from "../cli.js"
 import { readRules } from "../rules.js"
 import { loadBooks } from "./config.js"
-import { makeModel } from "./model.js"
+import { makeModel, tiersFor } from "./model.js"
 import { readNewDocuments } from "./read.js"
 import { proposeRules } from "./propose.js"
 import { fetchQonto } from "./fetch.js"
@@ -197,7 +197,7 @@ export async function runAgent(dir, opts = {}) {
     // ---- 1b. the intake folder: each document to its company ----
     if (config.steps.intake) {
       try {
-        const r = routeIntake(books, { model, tiers: config.models })
+        const r = routeIntake(books, { model, tiers: tiersFor(config.models) })
         if (r.routed.length) summary.push(`intake: ${r.routed.map((x) => `${x.file} -> ${x.company} (${x.by})`).join(", ")}`)
         if (r.left.length) messages.push(`intake: ${r.left.length} document(s) could not be placed; move each to the right company's documents folder: ${r.left.map((x) => `${x.file} (${x.reason})`).join("; ")}`)
       } catch (err) {
@@ -216,7 +216,7 @@ export async function runAgent(dir, opts = {}) {
 
     // ---- 3. the model: read new documents, propose rules ----
     if (model) {
-      const use = { model, tiers: config.models, today, gate }
+      const use = { model, tiers: tiersFor(config.models), today, gate }
       for (const d of books.entities) {
         if (config.steps.read) {
           try {
