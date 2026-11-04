@@ -14,7 +14,7 @@
 //   niet_aftrekbaar  Dutch BTW on the invoice that may not be deducted: an invoice not in the
 //                   company's name, food and drink in a restaurant. A cost only. No effect.
 //   geen            Outside the scope of BTW: salary, tax payment, own-account transfer. No effect.
-import { percentOf, sum } from "./money.js"
+import { formatEUR, percentOf, sum } from "./money.js"
 
 export const RUBRIEKEN = {
   "1a": "Leveringen/diensten belast met hoog tarief",
@@ -60,8 +60,10 @@ function selfAssessed(b) {
 /**
  * Compute the return for bookings dated from..to (inclusive, YYYY-MM-DD).
  * Returns per-rubriek omzet and BTW in cents, 5a, 5b, 5c, and every issue that keeps it a draft.
+ * `bank` (matched bank lines) and `pending` (rows waiting in review) show what the bookings cannot:
+ * pass them, or a quarter with unbooked sales can look final.
  */
-export function computeReturn(bookings, { from, to }) {
+export function computeReturn(bookings, { from, to }, { bank = [], pending = [] } = {}) {
   const inPeriod = bookings.filter((b) => b.date >= from && b.date <= to)
   // Each rubriek keeps its lines with the amounts as they count in the return, so the report can
   // show self-assessed BTW (2a, 4a, 4b) per line instead of the zero printed on the invoice.
@@ -170,6 +172,15 @@ export function computeReturn(bookings, { from, to }) {
         })
     }
   }
+
+  // Money that came in with no booking behind it may be a sale the return would miss.
+  for (const l of bank)
+    if (l.date >= from && l.date <= to && l.amount_cents > 0 && l.match_status === "missing")
+      issues.push({ kind: "unbooked_income", id: l.id, text: `${l.date} ${l.counterparty}: ${formatEUR(l.amount_cents)} came in, but no sales invoice is booked for it. Book the invoice, or give it a rule with bank "ignore" if it is no sale (own transfer, loan, refund)` })
+  // A document the model read is not in the ledger until a person approves it. No clear date: it could be in any quarter.
+  for (const p of pending)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(p.date) || (p.date >= from && p.date <= to))
+      issues.push({ kind: "pending_review", id: p.document, text: `${p.date || "no date"} ${p.document}: read by the model, waiting for your check in inbox/review` })
 
   const v5a = sum(["1a", "1b", "1c", "2a", "4a", "4b"], (k) => r[k].btw)
   return {

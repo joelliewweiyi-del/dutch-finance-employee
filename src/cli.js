@@ -111,7 +111,7 @@ function unbookedDocuments(e) {
 
 function writeReport(e, quarter, t, lang = e.config.lang) {
   const { from, to, due } = quarterRange(quarter)
-  const ret = computeReturn(e.bookings, { from, to })
+  const ret = computeReturn(e.bookings, { from, to }, e)
   const text = renderReport({ entity: e.config, quarter, due, ret, bankLines: e.bank, bookings: e.bookings, today: t, coveredUntil: bankCoveredUntil(e.config, e.bank), lang })
   fs.mkdirSync(e.p.reports, { recursive: true })
   const file = path.join(e.p.reports, `btw-${quarter}.md`)

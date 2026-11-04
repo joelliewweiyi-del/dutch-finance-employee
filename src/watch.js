@@ -45,7 +45,7 @@ export function bankCoveredUntil(config, bank) {
  * Returns a list of { level, text }. `level` is "act" for something with a deadline or money at
  * stake, "info" for housekeeping. `today` is YYYY-MM-DD.
  */
-export function watch({ config, bank, bookings }, today, { missingAfterDays = 7, warnDays = 14 } = {}) {
+export function watch({ config, bank, bookings, pending = [] }, today, { missingAfterDays = 7, warnDays = 14 } = {}) {
   const out = []
   const name = config.name
 
@@ -93,7 +93,7 @@ export function watch({ config, bank, bookings }, today, { missingAfterDays = 7,
     if (filed[q] || today <= to) continue
     const left = daysBetween(today, due)
     if (left > warnDays) continue
-    const ret = computeReturn(bookings, { from, to })
+    const ret = computeReturn(bookings, { from, to }, { bank, pending })
     const owed = ret["5c"] > 0 ? `to pay ${formatEUR(ret["5c"])}` : `to reclaim ${formatEUR(-ret["5c"])}`
     const gap = bankUntil < to ? `, bank data stops on ${bankUntil || "(none yet)"}` : ""
     const state = ret.final && !gap ? "ready to file" : `${ret.issues.length} open item(s)${gap}`

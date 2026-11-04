@@ -26,7 +26,7 @@ export function focusQuarter(e, today) {
 export function entityStatus(e, today) {
   const q = focusQuarter(e, today)
   const { from, to, due } = quarterRange(q)
-  const ret = computeReturn(e.bookings, { from, to })
+  const ret = computeReturn(e.bookings, { from, to }, e)
   const filed = e.config.filed || {}
 
   // Proposed rules, with the open points that approving each one would clear in this quarter.

@@ -23,33 +23,13 @@ import { BTW_TYPES } from "../btw.js"
 import { parseAmount } from "../money.js"
 import { takeLock } from "./run.js"
 import { CSV_HEAD } from "./read.js"
+import { parseCsv } from "../csv.js"
+
+export { parseCsv }
 
 const FIELDS = CSV_HEAD.split(",")
 const EDITABLE = ["date", "direction", "counterparty", "description", "invoice_number", "total", "vat", "vat_rate", "btw_type", "due_date"]
 const OPTIONAL = ["description", "invoice_number", "vat_rate", "due_date"]
-
-/** CSV text to rows of fields. Quoted fields may hold commas, quotes and line breaks. */
-export function parseCsv(text) {
-  const rows = []
-  let row = []
-  let cell = ""
-  let quoted = false
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]
-    if (quoted) {
-      if (ch === '"' && text[i + 1] === '"') (cell += '"'), i++
-      else if (ch === '"') quoted = false
-      else cell += ch
-    } else if (ch === '"') quoted = true
-    else if (ch === ",") row.push(cell), (cell = "")
-    else if (ch === "\n" || ch === "\r") {
-      if (ch === "\r" && text[i + 1] === "\n") i++
-      row.push(cell), rows.push(row), (row = []), (cell = "")
-    } else cell += ch
-  }
-  if (cell !== "" || row.length) row.push(cell), rows.push(row)
-  return rows.filter((r) => r.some((c) => c.trim() !== ""))
-}
 
 /** One CSV line; a line break inside a field becomes a space, so line-based readers stay safe. */
 export const csvLine = (values) => values.map((v) => String(v ?? "").replace(/[\r\n]+/g, " ")).map((v) => (/[",]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)).join(",")

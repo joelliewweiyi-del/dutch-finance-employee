@@ -12,6 +12,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { readJsonl, writeJsonl } from "./store.js"
 import { readRules } from "./rules.js"
+import { parseCsv } from "./csv.js"
 
 export function paths(dir) {
   return {
@@ -46,7 +47,22 @@ export function loadEntity(dir) {
     rules: readRules(p.rules),
     bank: readJsonl(p.bank),
     bookings: readJsonl(p.bookings),
+    pending: readPending(p),
   }
+}
+
+/**
+ * Rows the model read that still wait for a person in inbox/review/: { date, document }. They are
+ * not in the ledger yet, so the return cannot see them; it stays a draft while any is waiting.
+ */
+export function readPending(p) {
+  const dir = path.join(p.inbox, "review")
+  if (!fs.existsSync(dir)) return []
+  return fs.readdirSync(dir).filter((f) => f.endsWith(".csv")).sort().flatMap((f) => {
+    const [head = [], ...rows] = parseCsv(fs.readFileSync(path.join(dir, f), "utf8"))
+    const col = (name) => head.indexOf(name)
+    return rows.map((r) => ({ date: r[col("date")] || "", document: r[col("document")] || f }))
+  })
 }
 
 export function saveLedger(e) {
