@@ -4,6 +4,15 @@ All notable changes. Dates are when the version was cut.
 
 ## Unreleased
 
+- Bring your own model: `models.provider` is `"claude-cli"`, `"codex-cli"` (a ChatGPT plan through
+  the Codex CLI, no API key) or `"openai"` (any API in the OpenAI chat format). Codex runs with no
+  tools and without the user's own Codex plugins or MCP servers.
+- Reports in English: `"lang": "en"` in entity.json, `fm init --lang en` or `fm report --lang en`.
+  The figures are the same; Dutch stays the default.
+- A return stays a draft while money came in with no sales invoice booked, and while a document
+  the model read waits for review. Before, such a quarter could show "ready to file".
+- `examples/quickstart`: an invented company with one quarter, from bank CSV and invoices to the
+  return, in five minutes. A test runs it.
 - Inbox imports leave the agent's `placed.jsonl` and `read-failures.json` state files in place.
 - Failed reads count once per date and park on the third date, with a message instead of an error.
 - Missing Qonto and Jev keys are reported; a missing Jev key disables the second check.

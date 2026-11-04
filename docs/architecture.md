@@ -63,7 +63,8 @@ See [agent.md](agent.md) for the plugin hooks and [modules.md](modules.md) for m
 
 ## Scope today, and what comes next
 
-Today it knows the Dutch BTW return, ING and Qonto, and the Claude Code CLI as the model. These
+Today it knows the Dutch BTW return, ING and Qonto. For the model it can use the Claude Code CLI,
+the Codex CLI, or any API that speaks the OpenAI chat format (see [agent.md](agent.md)). These
 are the next extensions, roughly in order of value:
 
 1. **A mail source:** receipts straight from a mailbox into `intake/`.
