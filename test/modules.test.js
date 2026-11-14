@@ -252,6 +252,21 @@ test("cash: a filed return stays owed until the payment shows; a booked bill is 
   assert.ok(!expectedFlows(paid, "2026-10-07", "2026-10-31", "2026-10-20").some((f) => /BTW/.test(f.what)))
 })
 
+test("cash: a BTW payment of the whole-euro form amount counts as paid, even when the cents differ by more than a euro", () => {
+  // 1a 1.522,50 + 4a 144,34 + 4b 5,36 owed, 287,98 deducted: 1.384,22 to the cent, 1.383 on the form.
+  const bookings = [
+    booking({ date: "2026-09-11", direction: "income", counterparty: "Klant", total_cents: 877250, vat_cents: 152250, base_cents: 725000, btw_type: "binnenland", vat_rate: 21 }),
+    booking({ date: "2026-08-01", direction: "expense", counterparty: "US Tool", total_cents: 68735, vat_cents: 14434, base_cents: 68735, btw_type: "import", vat_rate: 21 }),
+    booking({ date: "2026-08-02", direction: "expense", counterparty: "EU Tool", total_cents: 2549, vat_cents: 536, base_cents: 2549, btw_type: "icl_verwerving", vat_rate: 21 }),
+    booking({ date: "2026-08-03", direction: "expense", counterparty: "NL Tool", total_cents: 79676, vat_cents: 13828, base_cents: 65848, btw_type: "binnenland", vat_rate: 21 }),
+  ]
+  const opts = { start: "2026-07-01", filed: { "2026-Q3": "2026-10-26" } }
+  const unpaid = expectedFlows(entity([], bookings, opts), "2026-11-13", "2026-12-31", "2026-11-13").filter((f) => /BTW 2026-Q3/.test(f.what))
+  assert.deepEqual(unpaid.map((f) => f.cents), [-138422])
+  const paid = entity([line("2026-10-26", -138300, "Belastingdienst ")], bookings, opts)
+  assert.ok(!expectedFlows(paid, "2026-11-13", "2026-12-31", "2026-11-13").some((f) => /BTW 2026-Q3/.test(f.what)))
+})
+
 test("cash: old bank data does not stop the subscriptions; a dip before an incoming invoice still warns", () => {
   const bank = [line("2026-01-05", -1000, "Tool Inc"), line("2026-02-05", -1000, "Tool Inc"), line("2026-03-05", -1000, "Tool Inc", { balance_after_cents: 10000 })]
   assert.ok(expectedFlows(entity(bank), "2026-06-01", "2026-06-30", "2026-03-31").some((f) => /Tool Inc/.test(f.what)), "the data stops in March; that is no proof it stopped")

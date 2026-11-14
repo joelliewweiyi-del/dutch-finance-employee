@@ -3,6 +3,7 @@
 // BTW returns still to pay. Anything else (salaries, one-off costs) is not in it, so read it as
 // "at least this much goes out".
 import { quarterRange, computeReturn } from "../btw.js"
+import { toForm } from "../form.js"
 import { quarterOf, nextQuarter } from "../watch.js"
 import { findSubscriptions } from "./subscriptions.js"
 import { claimOf, claimPayout } from "./claims.js"
@@ -23,12 +24,13 @@ export function balanceNow(bank, config = {}) {
 }
 
 /**
- * The bank line that pays this BTW to the Belastingdienst, within a euro (whole-euro rounding),
- * after the quarter ended. `used` holds lines already given to an earlier quarter: one payment
+ * The bank line that pays this BTW to the Belastingdienst, within a euro of one of `amounts`
+ * (the cents, and the form's whole euros: each rubriek rounds, so the two can differ by more
+ * than a euro), after the quarter ended. `used` holds lines already given to an earlier quarter: one payment
  * settles one return.
  */
-function btwPayment(bank, owed, quarterEnd, used) {
-  return bank.find((l) => !used.has(l.id) && l.amount_cents < 0 && l.date > quarterEnd && /belastingdienst/i.test(l.counterparty || "") && Math.abs(-l.amount_cents - owed) <= 100)
+function btwPayment(bank, amounts, quarterEnd, used) {
+  return bank.find((l) => !used.has(l.id) && l.amount_cents < 0 && l.date > quarterEnd && /belastingdienst/i.test(l.counterparty || "") && amounts.some((a) => Math.abs(-l.amount_cents - a) <= 100))
 }
 
 /** Every expected cash movement from today up to `until`, each { date, cents, what }. */
@@ -78,9 +80,10 @@ export function expectedFlows(e, today, until, coveredUntil = "") {
     for (let q = quarterOf(first); quarterRange(q).from <= today; q = nextQuarter(q)) {
       const { from, to, due } = quarterRange(q)
       if (due > until) continue
-      const owed = computeReturn(e.bookings, { from, to })["5c"]
+      const ret = computeReturn(e.bookings, { from, to })
+      const owed = ret["5c"]
       // Filing is not paying: a filed return stays owed until the payment shows in the bank.
-      const payment = owed > 0 ? btwPayment(e.bank, owed, to, used) : null
+      const payment = owed > 0 ? btwPayment(e.bank, [owed, toForm(ret)["5c"] * 100], to, used) : null
       if (payment) used.add(payment.id)
       if (owed > 0 && !payment) flows.push({ date: due < today ? today : due, cents: -owed, what: `BTW ${q}${to >= today ? " (so far)" : filed[q] ? " (filed, not yet paid)" : ""}` })
     }
