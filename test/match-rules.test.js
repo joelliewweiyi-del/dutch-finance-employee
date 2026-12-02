@@ -183,3 +183,22 @@ test("a booking paid privately is never matched to a card line, so next month's 
   matchAll(again, [onClaim], [])
   assert.equal(again[0].booking_id, "bk_x")
 })
+
+test("a claim payout that names the claim and pays its total is covered by the claim's bookings, not a payment without a document", () => {
+  const pattern = "^(JL-\\d{4}-\\d{3})"
+  const lines = [
+    { id: "b1", date: "2026-09-23", direction: "expense", counterparty: "Supabase", total_cents: 2231, note: "JL-2026-002 regel 1" },
+    { id: "b2", date: "2026-10-21", direction: "expense", counterparty: "Koersverschil", total_cents: 13172, claim: "JL-2026-002" },
+  ]
+  const pay = (cents, description) => ({ id: "p", date: "2026-10-21", amount_cents: -cents, counterparty: "JOEL WEI YI LIEW", description })
+  const ok = [pay(15403, "JL-2026-002")]
+  matchAll(ok, lines, [], { claimPattern: pattern })
+  assert.equal(ok[0].match_status, "aggregate")
+  assert.equal(ok[0].claim, "JL-2026-002")
+  const short = [pay(15400, "JL-2026-002")]
+  matchAll(short, lines, [], { claimPattern: pattern })
+  assert.equal(short[0].match_status, "missing", "a payout that does not pay the claim's total stays open")
+  const other = [pay(15403, "JL-2026-0020")]
+  matchAll(other, lines, [], { claimPattern: pattern })
+  assert.equal(other[0].match_status, "missing", "another claim id")
+})

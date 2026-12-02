@@ -4,6 +4,8 @@ All notable changes. Dates are when the version was cut.
 
 ## Unreleased
 
+- A bank payout that names an expense claim and pays its total is covered by the claim's bookings
+  (`aggregate`). It counted as a payment without a document.
 - Review rows carry `paid_by` and `claim`; Approve keeps them, so a cost paid privately stays on
   its claim and is never matched to a card charge.
 - A booking paid privately (`paid_by`, or on an expense claim) is never matched to a card line. A

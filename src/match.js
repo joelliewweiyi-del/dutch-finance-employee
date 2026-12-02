@@ -1,5 +1,5 @@
 // Match bank lines to bookings, so every euro that moved has a document behind it.
-import { claimOf } from "./modules/claims.js"
+import { claimOf, namesClaim } from "./modules/claims.js"
 import { findRule } from "./rules.js"
 
 const DAY = 86400000
@@ -72,6 +72,7 @@ export function matchAll(bankLines, bookings, rules, { claimPattern } = {}) {
     delete l.booking_id
     delete l.match_quality
     delete l.rule
+    delete l.claim
     delete l.proposed_rule
     if (l.manual_booking_id && byId.has(l.manual_booking_id)) {
       l.booking_id = l.manual_booking_id
@@ -91,6 +92,21 @@ export function matchAll(bankLines, bookings, rules, { claimPattern } = {}) {
         l.match_status = rule.bank === "ignore" ? "ignored" : "aggregate"
         l.rule = `rules.csv:${rule.line}`
       } else l.proposed_rule = `rules.csv:${rule.line}` // still needs a receipt until approved
+    }
+  }
+
+  // A claim payout names the claim and pays its total: its documents are the claim's bookings (Bara JL-2026-001, 2 Dec 2026).
+  const claims = new Map()
+  for (const b of bookings) {
+    const id = claimOf(b, claimPattern)
+    if (id && b.direction === "expense") claims.set(id, (claims.get(id) || 0) + b.total_cents)
+  }
+  for (const l of bankLines) {
+    if (l.match_status || l.amount_cents >= 0) continue
+    const id = [...claims.keys()].find((c) => namesClaim(l.description, c) && claims.get(c) === -l.amount_cents)
+    if (id) {
+      l.match_status = "aggregate"
+      l.claim = id
     }
   }
 
