@@ -119,6 +119,9 @@ Nothing that is unclear is guessed. Each problem lands in one place a person rea
 | A document it cannot place with a company | it stays in `intake/` |
 | A document the model fails to read three days in a row | it is parked, with one message to you |
 | A card payment with no receipt | counted under the report's status line, in the daily run line, the watch list and the dashboard, and listed in the report. It does not block, because no BTW is deducted for it. Test: [test/readiness.test.js](test/readiness.test.js) |
+| An invoice and its receipt for one payment, both read | the second one's review note names the first: approve one, reject the other. Test: [test/agent.test.js](test/agent.test.js) |
+| A document dated in a quarter you already filed | the report says the quarter is filed and must not be filed again; the open points are a correction. Test: [test/regressions-rates-rules-report.test.js](test/regressions-rates-rules-report.test.js) |
+| A configured step that did not run, e.g., no bank key | the run is `degraded (<step>)` in the runlog, never `ok`. Test: [test/agent.test.js](test/agent.test.js) |
 
 The daily run collects all of this into one message for you in `outbox/<date>.md`, and stays
 silent when nothing needs you. Code: [src/agent/run.js](src/agent/run.js),

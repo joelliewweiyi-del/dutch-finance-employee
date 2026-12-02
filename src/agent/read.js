@@ -7,17 +7,31 @@ import { spawnSync } from "node:child_process"
 import { loadEntity } from "../entity.js"
 import { pdfText } from "../import/index.js"
 import { parseAmount } from "../money.js"
-import { parseBookingsCsv } from "../import/bookings-csv.js"
+import { parseCsv } from "../csv.js"
 import { extractJson, TYPES_HELP } from "./model.js"
 import { crossCheck, namesItself } from "./check.js"
 
+/** The rows of a review or bookings CSV as records. One bad row (an AWS notice with no date) never hides the others. */
+function csvRecords(file) {
+  const [head = [], ...rows] = parseCsv(fs.readFileSync(file, "utf8"))
+  return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i] ?? ""])))
+}
+
 /** Every document a bookings CSV refers to, read as CSV fields (a name may contain a comma). */
 function documentsIn(file) {
-  try {
-    return parseBookingsCsv(fs.readFileSync(file, "utf8")).flatMap((b) => b.documents)
-  } catch {
-    return []
-  }
+  return csvRecords(file).flatMap((r) => (r.document ? r.document.split("|") : []))
+}
+
+/** Rows that wait in review, as bookings to compare a new reading with. Rows without a date or total are skipped. */
+function pendingRows(reviewDir) {
+  if (!fs.existsSync(reviewDir)) return []
+  return fs.readdirSync(reviewDir).filter((f) => f.endsWith(".csv")).flatMap((f) => csvRecords(path.join(reviewDir, f))).flatMap((r) => {
+    try {
+      return [{ date: r.date, direction: r.direction, counterparty: r.counterparty, invoice_number: r.invoice_number, total_cents: parseAmount(r.total), document: r.document }]
+    } catch {
+      return []
+    }
+  })
 }
 
 /** Text of a document: PDFs through pdf-inspector, Office files through AnyDoc. Null when unreadable. */
@@ -173,6 +187,8 @@ export async function readNewDocuments(dir, { model, tiers, today, gate = null }
     }
   const rows = []
   const errors = []
+  // Rows waiting in review, and rows read earlier in this run: an invoice and its receipt are one payment.
+  const pending = pendingRows(reviewDir)
   for (const d of docs) {
     const previous = failures[d]
     // The third run date parks the document without another model call.
@@ -196,7 +212,10 @@ export async function readNewDocuments(dir, { model, tiers, today, gate = null }
           g = { error: err.message }
         }
       }
-      rows.push(toRow(answer, d, g, { ...e, placed, today })[0])
+      rows.push(toRow(answer, d, g, { ...e, placed, today, pending })[0])
+      try {
+        pending.push({ date: answer.date, direction: answer.direction, counterparty: answer.counterparty, invoice_number: answer.invoice_number, total_cents: parseAmount(String(answer.total)), document: d })
+      } catch {} // an unreadable total is already a problem on its own row
       delete failures[d]
     } catch (err) {
       failures[d] = { count: (previous?.count || 0) + (previous?.last === today ? 0 : 1), last: today, error: err.message.slice(0, 200) }

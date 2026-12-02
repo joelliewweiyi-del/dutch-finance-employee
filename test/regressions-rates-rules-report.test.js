@@ -85,6 +85,20 @@ test("the report never says 'ready' for a running quarter or when bank data stop
   assert.match(renderReport({ ...base, bankLines: [{ date: "2026-09-30" }], today: "2026-10-06" }), /Klaar om in te vullen/)
 })
 
+test("a filed quarter's report says it is filed and never asks to file it again; what came in later is a correction", () => {
+  // Bara Q3 (2 Dec 2026): filed on 26 Oct, then six documents dated in Q3 came in, and the report said "CONCEPT, fill this in".
+  const late = { id: "b1", date: "2026-09-30", direction: "expense", counterparty: "Notaris", total_cents: 202369, vat_cents: 35122, btw_type: undefined }
+  const ret = computeReturn([late], Q3)
+  assert.ok(ret.issues.length, "the late booking is an open point")
+  const base = { entity: { name: "V", filed: { "2026-Q3": "2026-10-26" } }, quarter: "2026-Q3", due: "2026-10-31", ret, bookings: [late], bankLines: [{ date: "2026-09-30" }], today: "2026-12-02" }
+  const nl = renderReport(base)
+  assert.match(nl, /\*\*Ingediend op 2026-10-26\.\*\* Niet opnieuw indienen\. Sinds de aangifte .*open punt.*correctie/)
+  assert.doesNotMatch(nl, /CONCEPT|Vul deze aangifte pas in/)
+  assert.match(renderReport({ ...base, lang: "en" }), /\*\*Filed on 2026-10-26\.\*\* Do not file it again\./)
+  assert.match(renderReport({ ...base, ret: computeReturn([], Q3), bookings: [] }), /\*\*Ingediend op 2026-10-26\.\*\* Niet opnieuw indienen\.\n/, "nothing open: only the filed line")
+  assert.match(renderReport({ ...base, entity: { name: "V", filed: { "2026-Q2": "2026-07-20" } } }), /CONCEPT/, "another quarter's filing does not count")
+})
+
 test("the dashboard's commands name the folder that was given, not only its last part", () => {
   const e = { config: { name: "V", start: "2026-07-01" }, rules: [], bank: [], bookings: [] }
   const steps = todo(entityStatus(e, "2026-10-06"), "books/acme")

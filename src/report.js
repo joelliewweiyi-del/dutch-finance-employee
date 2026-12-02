@@ -12,6 +12,8 @@ const NL = {
   running: (to) => `**CONCEPT.** Het kwartaal loopt nog tot ${to}.`,
   bankShort: (until, to) => `**CONCEPT.** De bankgegevens lopen tot ${until || "(nog geen)"}, het kwartaal tot ${to}. Lever eerst het afschrift aan.`,
   ready: "**Klaar om in te vullen.** Geen open punten.",
+  filed: (date, n) =>
+    `**Ingediend op ${date}.** Niet opnieuw indienen.${n ? ` Sinds de aangifte ${n === 1 ? "is er 1 open punt" : `zijn er ${n} open punten`}: wat het kwartaal nog verandert, is een correctie. Tot €1.000 btw mag die in de volgende aangifte, daarboven met een suppletie.` : ""}`,
   form: "## Zo vult u het formulier in",
   rounding: "Hele euro's, afgerond in uw voordeel: verschuldigde btw naar beneden, voorbelasting naar boven.",
   formHead: ["Rubriek", "Omzet", "Btw"],
@@ -49,6 +51,8 @@ const EN = {
   running: (to) => `**DRAFT.** The quarter runs until ${to}.`,
   bankShort: (until, to) => `**DRAFT.** The bank data runs until ${until || "(none yet)"}, the quarter until ${to}. Add the statement first.`,
   ready: "**Ready to file.** No open points.",
+  filed: (date, n) =>
+    `**Filed on ${date}.** Do not file it again.${n ? ` Since the return, ${n} open point${n === 1 ? " has" : "s have"} come up: what still changes this quarter is a correction. Up to €1,000 of BTW it may go in the next return, above that in a supplementary return (suppletie).` : ""}`,
   form: "## What to type into the form",
   rounding: "Whole euros, rounded in your favour: BTW you owe rounds down, BTW you deduct rounds up.",
   formHead: ["Box", "Turnover", "BTW"],
@@ -103,7 +107,9 @@ export function renderReport({ entity, quarter, due, ret, bankLines, bookings, t
   L.push(entity.btw_id ? T.btwId(entity.btw_id) : "")
   L.push("")
   const bankUntil = coveredUntil ?? bankLines.reduce((m, l) => (l.date > m ? l.date : m), "")
-  L.push(open ? T.open(open) : !today || today <= ret.to ? T.running(ret.to) : bankUntil < ret.to ? T.bankShort(bankUntil, ret.to) : T.ready)
+  // A filed quarter is history: a new document in it is a correction, never a reason to file again.
+  const filedOn = entity.filed?.[quarter]
+  L.push(filedOn ? T.filed(filedOn, open) : open ? T.open(open) : !today || today <= ret.to ? T.running(ret.to) : bankUntil < ret.to ? T.bankShort(bankUntil, ret.to) : T.ready)
   L.push("")
   if (ret.no_document.count) {
     L.push(T.noDocHead(ret.no_document.count, formatEUR(ret.no_document.cents)))

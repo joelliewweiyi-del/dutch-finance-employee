@@ -127,6 +127,9 @@ export async function runAgent(dir, opts = {}) {
   const errors = []
   const messages = []
   const summary = []
+  // A configured step that did not run. The run is then "degraded", never "ok": a quiet day and a
+  // missing source must not look the same in the runlog (I-379: 46 runs said ok with no Gmail).
+  const skipped = []
   let plugins = []
   let pluginModules = []
   const ctx = { books: books.dir, config, entities: books.entities, today, readSecret }
@@ -169,6 +172,7 @@ export async function runAgent(dir, opts = {}) {
       if (missingQonto) {
         const secret = config.sources.qonto.secret
         const prefix = secret.toUpperCase().replace(/[^A-Z0-9]/g, "_")
+        skipped.push("bank fetch: no Qonto key")
         messages.push(`Qonto key "${secret}" is not stored on this computer, so no bank lines were fetched. Store it as environment variables ${prefix}_USER and ${prefix}_SECRET`)
       }
     }
@@ -187,7 +191,10 @@ export async function runAgent(dir, opts = {}) {
         if (config.gate.provider === "jev" && !plugins.some((p) => p.gate)) {
           const credentials = readSecret(config.gate.secret)
           if (credentials?.secret) gate = makeGate(config.gate, plugins, () => credentials)
-          else messages.push(`Gate key "${config.gate.secret}" is not stored on this computer, so documents are read once without a second check`)
+          else {
+            skipped.push("second check: no gate key")
+            messages.push(`Gate key "${config.gate.secret}" is not stored on this computer, so documents are read once without a second check`)
+          }
         } else gate = makeGate(config.gate, plugins, readSecret)
       } catch (err) {
         errors.push(`gate: ${err.message}`)
@@ -271,7 +278,8 @@ export async function runAgent(dir, opts = {}) {
   }
 
   // ---- 6. always: plugins, runlog, outbox, notification, commit ----
-  const result = { status: errors.length ? `ERROR (${errors.length})` : "ok", messages, errors, summary }
+  const status = () => (errors.length ? `ERROR (${errors.length})` : skipped.length ? `degraded (${skipped.join(", ")})` : "ok")
+  const result = { status: status(), messages, errors, summary, skipped }
   for (const p of plugins.filter((x) => x.afterRun)) {
     try {
       await p.afterRun(ctx, result)
@@ -279,7 +287,6 @@ export async function runAgent(dir, opts = {}) {
       errors.push(`plugin ${p.name}: ${err.message}`)
     }
   }
-  const status = () => (errors.length ? `ERROR (${errors.length})` : "ok")
   result.status = status()
   try {
     // The outbox first, then the notifications that point at it. A notification that fails

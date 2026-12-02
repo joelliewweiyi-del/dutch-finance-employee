@@ -57,13 +57,16 @@ const payments = (p, bank, around, n) =>
 
 /**
  * Problems with a proposed booking `p` ({date, direction, counterparty, invoice_number, total_cents}),
+ * checked against the ledger's bookings, the bank, and the rows still waiting in review (`pending`),
  * as short texts for the review note. Empty when the books raise no doubt.
  */
-export function crossCheck(p, { bookings = [], bank = [] } = {}) {
+export function crossCheck(p, { bookings = [], bank = [], pending = [] } = {}) {
   const out = []
   if (!p.date || !p.total_cents) return out
   const dup = findDuplicates(p, bookings)
   for (const b of dup.slice(0, 2)) out.push(`possibly booked already: ${b.date} ${b.counterparty} ${eur(b.total_cents)} (${b.id}); approving would count its BTW twice`)
+  // An invoice and its receipt arrive as two documents for one payment.
+  for (const b of findDuplicates(p, pending).slice(0, 2)) out.push(`same payment as ${b.document}, which also waits in review: approve one of the two and reject the other`)
   const other = swapped(p.date)
   if (!other) return out
   // The date read the other way round: believe it only when the bank paid near that day and not near the date as read.

@@ -492,7 +492,7 @@ test("a missing Qonto secret is said once, with its environment names, only when
   fs.cpSync(path.dirname(file), path.join(dir, "entities/other"), { recursive: true })
   const use = { today: "2026-10-20", readSecret: noSecret, fetchImpl() { assert.fail("no request without a key") } }
   const r = await runAgent(dir, use)
-  assert.equal(r.status, "ok")
+  assert.equal(r.status, "degraded (bank fetch: no Qonto key)", "two companies, one skipped step")
   assert.deepEqual(r.errors, [])
   assert.deepEqual(r.messages.filter((m) => /^Qonto key/.test(m)), [
     'Qonto key "test-bank:qonto.key" is not stored on this computer, so no bank lines were fetched. Store it as environment variables TEST_BANK_QONTO_KEY_USER and TEST_BANK_QONTO_KEY_SECRET',
@@ -517,7 +517,7 @@ test("a missing Jev secret is said once and documents are read with no gate", as
     "entities/voorbeeld/documents/another.png": "invented scan",
   })
   const r = await runAgent(dir, { today: "2026-10-20", readSecret: noSecret })
-  assert.equal(r.status, "ok")
+  assert.equal(r.status, "degraded (second check: no gate key)")
   assert.deepEqual(r.errors, [])
   assert.deepEqual(r.messages.filter((m) => /^Gate key/.test(m)), [
     'Gate key "test:gate" is not stored on this computer, so documents are read once without a second check',
@@ -525,4 +525,56 @@ test("a missing Jev secret is said once and documents are read with no gate", as
   const review = fs.readFileSync(path.join(dir, "entities/voorbeeld/inbox/review/model-read-2026-10-20.csv"), "utf8")
   assert.equal(review.trim().split("\n").length, 3)
   assert.doesNotMatch(review, /second check|checked twice/)
+})
+
+// ---- the review queue (Bara back-run, 2 Dec 2026) ----
+
+const READ_HEAD = "date,direction,counterparty,description,invoice_number,total,vat,vat_rate,btw_type,document,due_date,status,note\n"
+
+test("an invoice and its receipt for one payment: the second one read is flagged against the first, in this run and across runs", async () => {
+  const { readNewDocuments } = await import("../src/agent/read.js")
+  const dir = demo({}, { "entities/voorbeeld/documents/invoice-0001.pdf": "x", "entities/voorbeeld/documents/receipt-2365.pdf": "x" })
+  const company = path.join(dir, "entities/voorbeeld")
+  const answer = '{"date": "2026-10-20", "direction": "expense", "counterparty": "TypeSafe AI", "total": "12.10", "vat": "2.10", "vat_rate": 21, "btw_type": "binnenland", "confidence": "high"}'
+  const r = await readNewDocuments(company, { model: { ask: () => answer }, tiers: DEFAULTS.models, today: "2026-10-21" })
+  assert.equal(r.read, 2)
+  const notes = fs.readFileSync(path.join(company, "inbox/review/model-read-2026-10-21.csv"), "utf8").trim().split("\n").slice(1)
+  assert.doesNotMatch(notes[0], /same payment as/, "the first one read has nothing to compare with yet")
+  assert.match(notes[1], /CHECK: same payment as documents\/invoice-0001\.pdf, which also waits in review: approve one of the two and reject the other/)
+  // A later run compares with the rows already waiting.
+  fs.writeFileSync(path.join(company, "documents/receipt-again.pdf"), "x")
+  await readNewDocuments(company, { model: { ask: () => answer }, tiers: DEFAULTS.models, today: "2026-10-22" })
+  assert.match(fs.readFileSync(path.join(company, "inbox/review/model-read-2026-10-22.csv"), "utf8"), /same payment as documents\/invoice-0001\.pdf/)
+})
+
+test("a review file with one undated row still counts all its documents as queued, so none is read twice", async () => {
+  const { readNewDocuments } = await import("../src/agent/read.js")
+  const dir = demo({}, {
+    "entities/voorbeeld/documents/aws-notice.txt": "x",
+    "entities/voorbeeld/documents/google.pdf": "x",
+    "entities/voorbeeld/inbox/review/model-read-2026-10-20.csv":
+      READ_HEAD + ",,Amazon Web Services,,,0.00,0.00,,,documents/aws-notice.txt,,,read by model; no clear date\n" +
+      "2026-10-01,expense,Google Cloud EMEA Limited,,5697625977,20.79,0.00,,icl_verwerving,documents/google.pdf,,,read by model\n",
+  })
+  let calls = 0
+  const r = await readNewDocuments(path.join(dir, "entities/voorbeeld"), { model: { ask() { calls++; return "{}" } }, tiers: DEFAULTS.models, today: "2026-10-21" })
+  assert.equal(calls, 0, "both documents wait in review already")
+  assert.equal(r.read, 0)
+})
+
+test("a configured step that did not run makes the run degraded, never ok, and the runlog names the step", async () => {
+  const dir = demo({}, {})
+  const e = path.join(dir, "entities/voorbeeld")
+  const cfg = JSON.parse(fs.readFileSync(path.join(e, "entity.json"), "utf8"))
+  cfg.accounts.push({ bank: "qonto", iban: "NL00QNTO0000000009" })
+  fs.writeFileSync(path.join(e, "entity.json"), JSON.stringify(cfg))
+  const r = await runAgent(dir, { today: "2026-10-20", readSecret: noSecret, noModel: true, noCommit: true, quiet: true })
+  assert.deepEqual(r.errors, [])
+  assert.equal(r.status, "degraded (bank fetch: no Qonto key)")
+  assert.match(fs.readFileSync(path.join(dir, "runlog.md"), "utf8"), /\| 2026-10-20 \| [\d:]+ \| degraded \(bank fetch: no Qonto key\) \|/)
+  // A plugin can say so too: its own source that did not run.
+  const plugin = 'export default { name: "src", afterRun(ctx, result) { result.skipped.push("mail: no login") } }'
+  const dir2 = demo({ plugins: ["plugins/src.mjs"] }, { "plugins/src.mjs": plugin })
+  const r2 = await runAgent(dir2, { today: "2026-10-20", readSecret: noSecret, noModel: true, noCommit: true, quiet: true })
+  assert.equal(r2.status, "degraded (mail: no login)")
 })

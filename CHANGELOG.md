@@ -4,6 +4,14 @@ All notable changes. Dates are when the version was cut.
 
 ## Unreleased
 
+- An invoice and its receipt for one payment are flagged on the review screen: the second one read
+  says which document it repeats, also across runs. Approving both counted the cost twice.
+- A review file with one row that has no date no longer hides its other documents from the
+  "already queued" check, which made the next run read them all again.
+- The report of a filed quarter says "filed on <date>, do not file it again" and calls later
+  documents a correction. It said "draft, file once the list is empty".
+- A run where a configured step did not run (no Qonto key, no gate key, or a plugin's own source
+  via `result.skipped`) is `degraded (<step>)` in the runlog and the commit, never `ok`.
 - Payments without a document are counted where a quarter's state is shown: under the report's
   status line (with their total), in the daily run line, the watch list and the dashboard. They still
   do not block the return. A draft no longer reads "2 open points" while 46 receipts are missing.
