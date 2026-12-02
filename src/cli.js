@@ -266,9 +266,11 @@ export async function main(argv) {
       fs.writeFileSync(path.join(e.p.reports, `grootboek-${to}.md`), text, "utf8")
       if (opt.afas) {
         const { payloads, problems } = toFiEntries(j, e.config.ledger?.afas)
+        // A payload AFAS would book without VAT codes is not written: AFAS makes its BTW return from them.
+        if (problems.length) throw new Error(`AFAS payloads not written: ${problems.join("; ")}. Add the codes to entity.json "ledger.afas", then run again.`)
         fs.mkdirSync(opt.afas, { recursive: true })
         for (const p of payloads) fs.writeFileSync(path.join(opt.afas, p.name), JSON.stringify(p.body, null, 2) + "\n", "utf8")
-        console.error(`${payloads.length} AFAS payload(s) in ${opt.afas}${problems.length ? `; not ready: ${problems.join("; ")}` : ""}`)
+        console.error(`${payloads.length} AFAS payload(s) in ${opt.afas}`)
       }
       return console.log(text)
     }

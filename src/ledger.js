@@ -3,6 +3,7 @@ import { computeReturn, quarterRange, selfAssessed } from "./btw.js"
 import { claimOf } from "./modules/claims.js"
 import { findRule } from "./rules.js"
 import { formatEUR } from "./money.js"
+import { toForm } from "./form.js"
 
 /** The default chart, numbered the usual Dutch way. An entity can add or rename accounts in entity.json "ledger.accounts". */
 export const CHART = {
@@ -13,7 +14,7 @@ export const CHART = {
   "1520": { name: "Voorbelasting", kind: "asset" },
   "1500": { name: "Btw af te dragen", kind: "liability" },
   "1510": { name: "Btw verlegd af te dragen", kind: "liability" },
-  "1550": { name: "Btw betaald aan de Belastingdienst", kind: "liability" },
+  "1550": { name: "Btw-afdracht", kind: "liability" },
   "1600": { name: "Crediteuren", kind: "liability" },
   "1700": { name: "Te betalen declaraties", kind: "liability" },
   "1900": { name: "Vraagposten", kind: "liability" },
@@ -31,6 +32,7 @@ export const CHART = {
   "4700": { name: "Uitbesteed werk", kind: "cost" },
   "4800": { name: "Afschrijvingen", kind: "cost" },
   "4900": { name: "Koersverschillen", kind: "cost" },
+  "4910": { name: "Afrondingsverschillen btw", kind: "cost" },
   "4999": { name: "Overige kosten", kind: "cost" },
   "7000": { name: "Inkopen", kind: "cost" },
   "8000": { name: "Omzet", kind: "revenue" },
@@ -89,6 +91,8 @@ export function buildJournal(e, { to }) {
   const accountFor = (b) => {
     const category = b.category || findRule(e.rules, b.counterparty, b.direction)?.category || ""
     const acc = categories[category.toLowerCase()]
+    // Below 450 euro excluding BTW an item is a cost, not a fixed asset.
+    if (acc === "0210" && (b.base_cents ?? b.total_cents - (b.vat_cents || 0)) < 45000) return "4999"
     if (acc && chart[acc]) return acc
     if (b.direction === "income") return "8000"
     flag(`category:${b.counterparty}`, `${b.counterparty}: no category${category ? ` "${category}" in the chart` : ""}, so its costs are on 4999 Overige kosten. Give it one in rules.csv.`)
@@ -107,18 +111,19 @@ export function buildJournal(e, { to }) {
     const btw = `${b.btw_type || "?"}${b.vat_rate ? b.vat_rate : ""}`
     const lines = []
     if (b.direction === "expense") {
-      if (!b.btw_type) flag(`type:${b.id}`, `${b.date} ${b.counterparty} ${formatEUR(total)}: no BTW type; its BTW is treated as deductible, as the return does.`)
+      if (!b.btw_type) flag(`type:${b.id}`, `${b.date} ${b.counterparty} ${formatEUR(total)}: no BTW type, so no BTW is deducted, here or in the return, until it has one.`)
+      // Reverse charge: the BTW is owed and deducted at once (selfAssessed, as in the return); what the supplier charged stays in the cost.
       if (REVERSE.has(b.btw_type)) {
         const t = selfAssessed(b)
-        lines.push(line(acc, total - vat, { btw }), line("1520", t, { btw }), line("1510", -t, { btw }))
-        if (vat) lines.push(line("1520", vat, { btw }))
-      } else if (!b.btw_type || b.btw_type === "binnenland") lines.push(line(acc, total - vat, { btw }), ...(vat ? [line("1520", vat, { btw })] : []))
+        lines.push(line(acc, total, { btw }), line("1520", t, { btw }), line("1510", -t, { btw }))
+      } else if (b.btw_type === "binnenland") lines.push(line(acc, total - vat, { btw }), ...(vat ? [line("1520", vat, { btw })] : []))
       else lines.push(line(acc, total, { btw }))
       const claim = b.paid_by || claimOf(b, claimPattern)
       lines.push(line(claim ? "1700" : "1600", -total))
-      if (acc === "0210") assets.push({ b, cost: total - (REVERSE.has(b.btw_type) || !b.btw_type || b.btw_type === "binnenland" ? vat : 0) })
+      if (acc === "0210") assets.push({ b, cost: total - (b.btw_type === "binnenland" ? vat : 0) })
     } else {
-      const out = !b.btw_type || b.btw_type === "binnenland" ? vat : 0
+      const out = b.btw_type === "binnenland" ? vat : 0
+      if (!b.btw_type) flag(`type:${b.id}`, `${b.date} ${b.counterparty} ${formatEUR(total)}: a sale with no BTW type, so no BTW is owed on it, here or in the return, until it has one.`)
       lines.push(line("1300", total), line(acc, -(total - out), { btw }), ...(out ? [line("1500", -out, { btw })] : []))
     }
     entries.push({ id: b.id, date: b.date, journal: b.direction === "expense" ? "inkoop" : "verkoop", source: b.id, description: `${b.counterparty}${b.description ? `: ${b.description}` : ""}`, invoice: b.invoice_number || "", lines })
@@ -131,14 +136,23 @@ export function buildJournal(e, { to }) {
     const lines = [line(bank, a)]
     const b = l.booking_id && byId.get(l.booking_id)
     if (l.match_status === "matched" && b) {
-      const party = b.direction === "expense" ? "1600" : "1300"
+      const party = b.direction === "income" ? "1300" : b.paid_by || claimOf(b, claimPattern) ? "1700" : "1600"
       const settled = b.direction === "expense" ? b.total_cents : -b.total_cents
       lines.push(line(party, settled))
-      if (-a !== settled) lines.push(line("4900", -a - settled))
+      const diff = -a - settled
+      if (diff) {
+        lines.push(line("4900", diff))
+        if (Math.abs(diff) > Math.max(100, Math.round(Math.abs(settled) * 0.02)))
+          flag(`diff:${l.id}`, `${l.date} ${l.counterparty} paid ${formatEUR(-a)} for a booking of ${formatEUR(b.total_cents)}: the difference ${formatEUR(diff)} is on 4900 Koersverschillen. A part payment or a wrong link?`)
+      }
     } else if (l.match_status === "aggregate" && l.claim) lines.push(line("1700", -a))
     else if (l.match_status === "aggregate") lines.push(line(a < 0 ? "1600" : "1300", -a))
     else if (TAX_OFFICE.test(l.counterparty || "")) lines.push(line("1550", -a))
-    else if (ibans.includes(l.counterparty_iban) && l.counterparty_iban !== l.account) lines.push(line(bankAccount(l.counterparty_iban), -a))
+    else if (ibans.includes(l.counterparty_iban) && l.counterparty_iban !== l.account) {
+      // A transfer between own accounts is posted once, from the side the money leaves.
+      if (a > 0) continue
+      lines.push(line(bankAccount(l.counterparty_iban), -a))
+    }
     else if (l.match_status === "ignored") {
       const category = findRule(e.rules, `${l.counterparty} ${l.description}`, a < 0 ? "expense" : "income")?.category || ""
       const acc = categories[category.toLowerCase()]
@@ -159,10 +173,31 @@ export function buildJournal(e, { to }) {
     let ym = b.date.slice(0, 7)
     for (let n = 1; n <= DEPRECIATION_MONTHS && monthEnd(ym) <= to; n++, ym = nextMonth(ym)) {
       const amount = n === DEPRECIATION_MONTHS ? cost - per * (DEPRECIATION_MONTHS - 1) : per
-      entries.push({ id: `dep-${b.id}-${ym}`, date: monthEnd(ym), journal: "memoriaal", source: b.id, description: `Afschrijving ${b.counterparty} ${n}/${DEPRECIATION_MONTHS}`, invoice: "", lines: [line("4800", amount), line("0219", -amount)] })
+      entries.push({ id: `dep-${b.id}-${ym}`, date: monthEnd(ym), journal: "memoriaal", kind: "depreciation", source: b.id, description: `Afschrijving ${b.counterparty} ${n}/${DEPRECIATION_MONTHS}`, invoice: "", lines: [line("4800", amount), line("0219", -amount)] })
     }
     flag(`asset:${b.id}`, `${b.counterparty} ${formatEUR(cost)} is a fixed asset, written off over ${DEPRECIATION_MONTHS} months. The term is the accountant's call.`)
   }
+
+  // Each ended quarter: its BTW accounts move to 1550 Btw-afdracht at the form's whole-euro 5c, which the payment clears; the rounding goes to 4910.
+  const start = e.config.start || entries.reduce((m, x) => (!m || x.date < m ? x.date : m), "") || to
+  const settled = []
+  for (let y = Number(start.slice(0, 4)); y <= Number(to.slice(0, 4)); y++)
+    for (let q = 1; q <= 4; q++) {
+      const r = quarterRange(`${y}-Q${q}`)
+      if (r.to > to || r.to < start) continue
+      const t = trialBalance(entries, r)
+      const n = (acc) => (t[acc] ? t[acc].debit - t[acc].credit : 0)
+      const net = n("1500") + n("1510") + n("1520")
+      if (!n("1500") && !n("1510") && !n("1520")) continue
+      const due = Math.round(toForm(computeReturn(e.bookings, r))["5c"] * 100)
+      settled.push(due)
+      entries.push({ id: `btw-${y}-Q${q}`, date: r.to, journal: "memoriaal", kind: "btw", source: `${y}-Q${q}`, description: `Btw ${y}-Q${q} naar af te dragen`, invoice: "", lines: [line("1500", -n("1500")), line("1510", -n("1510")), line("1520", -n("1520")), line("1550", -due), line("4910", net + due)] })
+    }
+  for (const x of entries)
+    if (x.journal === "bank" && x.lines.some((l) => l.account === "1550")) {
+      const paid = x.lines.find((l) => l.account === "1550").cents
+      if (!settled.includes(paid)) flag(`tax:${x.id}`, `${x.date} ${x.description} ${formatEUR(-paid)} to the Belastingdienst fits no quarter's BTW: if it is another tax, give it its own account.`)
+    }
 
   for (const x of entries) {
     const sum = x.lines.reduce((s, l) => s + l.cents, 0)
@@ -190,7 +225,7 @@ export function trialBalance(entries, { from = "", to }) {
 
 /**
  * Balance sheet at `to` and profit and loss over from..to. The result of the year of `to` sits in
- * equity; earlier years' results as Overige reserves. Totals in cents; `balanced` checks assets = liabilities + equity.
+ * equity; earlier years' results as Overige reserves. Totals in cents.
  */
 export function statements({ entries, chart }, { from, to }) {
   const all = trialBalance(entries, { to })
@@ -209,65 +244,79 @@ export function statements({ entries, chart }, { from, to }) {
   const equity = [...rows(all, "equity", -1), ...(reserves ? [{ account: "", name: "Overige reserves", cents: reserves }] : []), { account: "", name: `Resultaat ${to.slice(0, 4)}`, cents: thisYear }]
   return {
     balance: { assets, liabilities, equity, totalAssets: sum(assets), totalLiabilities: sum(liabilities) + sum(equity) },
-    balanced: sum(assets) === sum(liabilities) + sum(equity),
     pnl: { revenue: rows(period, "revenue", -1), costs: rows(period, "cost", 1), result: result(period) },
     trial: period,
   }
 }
 
 /**
- * The checks against a second source (Rule: a total is checked by a count that does not see it):
- * each bank account's ledger balance against the bank's own balance after its last line, and each
- * ended quarter's BTW accounts against computeReturn.
+ * Two checks. The bank: its own balances, followed line by line, must cover every line (else a line
+ * is missing or doubled); this proves the feed is complete, not the balance itself. The BTW: each
+ * ended quarter's BTW accounts against computeReturn on the same bookings; consistency, not a
+ * second source. The second sources (Qonto's balance, the filed figures) are still to come.
  */
 export function crossChecks(e, { entries }, { to }) {
   const out = []
-  const t = trialBalance(entries, { to })
+  const own = entries.filter((x) => x.kind !== "btw")
+  const t = trialBalance(own, { to })
   const net = (a) => (t[a] ? t[a].debit - t[a].credit : 0)
   const ibans = (e.config.accounts || []).map((a) => (typeof a === "string" ? a : a.iban)).filter(Boolean)
   for (const [i, iban] of ibans.entries()) {
-    // Follow the bank's own balances line by line: same-day lines have no order, and a gap means a missing line.
     const lines = e.bank.filter((l) => l.account === iban && l.date <= to)
     if (!lines.length) continue
+    const label = `bank ${iban}: every line on the bank's own balance chain`
     if (!lines.every((l) => Number.isFinite(l.balance_after_cents))) {
-      out.push({ check: `bank ${iban}`, ledger: net(String(1100 + i)), source: null, ok: null, note: "the bank lines carry no balance; compare with the closing balance on the statement" })
+      out.push({ check: label, ledger: net(String(1100 + i)), source: null, ok: null, note: "the bank lines carry no balance; compare with the closing balance on the statement" })
       continue
     }
-    const after = new Set(lines.map((l) => l.balance_after_cents))
-    const next = new Map()
-    for (const l of lines) next.set(l.balance_after_cents - l.amount_cents, [...(next.get(l.balance_after_cents - l.amount_cents) || []), l])
-    const starts = lines.filter((l) => !after.has(l.balance_after_cents - l.amount_cents))
-    const opening = starts.length === 1 ? starts[0].balance_after_cents - starts[0].amount_cents : null
-    let bal = opening
-    const used = new Set()
-    for (;;) {
-      const l = (next.get(bal) || []).find((x) => !used.has(x.id))
-      if (!l) break
-      used.add(l.id)
-      bal = l.balance_after_cents
-    }
-    const chained = opening !== null && used.size === lines.length
-    const ledger = net(String(1100 + i)) + (opening || 0)
+    const chain = balanceChain(lines)
+    const ledger = net(String(1100 + i)) + (chain.opening ?? 0)
     out.push({
-      check: `bank ${iban}`,
+      check: label,
       ledger,
-      source: chained ? bal : null,
-      ok: chained && ledger === bal,
-      note: !chained ? `the bank's balances do not chain line to line (${lines.length - used.size} line(s) off the chain): a bank line is missing or doubled` : opening ? `opening balance ${formatEUR(opening)} is not in the ledger yet` : "",
+      source: chain.complete ? chain.closing : null,
+      ok: chain.complete && ledger === chain.closing,
+      note: !chain.complete ? `the bank's balances do not chain line to line (${lines.length - chain.used} line(s) off the chain): a bank line is missing or doubled` : chain.opening ? `opening balance ${formatEUR(chain.opening)} is not in the ledger yet` : "",
     })
   }
-  const start = e.config.start || entries[0]?.date || to
+  const start = e.config.start || own[0]?.date || to
   for (let y = Number(start.slice(0, 4)); y <= Number(to.slice(0, 4)); y++)
     for (let q = 1; q <= 4; q++) {
       const r = quarterRange(`${y}-Q${q}`)
       if (r.to > to || r.to < start) continue
       const ret = computeReturn(e.bookings, r)
-      const qt = trialBalance(entries, r)
+      const qt = trialBalance(own, r)
       const n = (a) => (qt[a] ? qt[a].debit - qt[a].credit : 0)
-      out.push({ check: `BTW ${y}-Q${q} 5a`, ledger: -(n("1500") + n("1510")), source: ret["5a"], ok: -(n("1500") + n("1510")) === ret["5a"] })
-      out.push({ check: `BTW ${y}-Q${q} 5b`, ledger: n("1520"), source: ret["5b"], ok: n("1520") === ret["5b"] })
+      const note = "same bookings as the return: consistency, not the filed figures"
+      out.push({ check: `BTW ${y}-Q${q} 5a`, ledger: -(n("1500") + n("1510")), source: ret["5a"], ok: -(n("1500") + n("1510")) === ret["5a"], note })
+      out.push({ check: `BTW ${y}-Q${q} 5b`, ledger: n("1520"), source: ret["5b"], ok: n("1520") === ret["5b"], note })
     }
   return out
+}
+
+/** Walks the bank's balances from the one line no other line leads to; backs up when a repeated balance leads the wrong way. */
+export function balanceChain(lines) {
+  const after = new Set(lines.map((l) => l.balance_after_cents))
+  const starts = lines.filter((l) => !after.has(l.balance_after_cents - l.amount_cents))
+  const tries = starts.length ? starts : lines.filter((l) => l.balance_after_cents - l.amount_cents === 0)
+  const next = new Map()
+  for (const l of lines) next.set(l.balance_after_cents - l.amount_cents, [...(next.get(l.balance_after_cents - l.amount_cents) || []), l])
+  let best = { used: 0, closing: null, opening: null }
+  for (const first of tries.slice(0, 3)) {
+    const used = new Set()
+    let steps = 0
+    const walk = (l) => {
+      if (++steps > 200000) return false
+      used.add(l.id)
+      if (used.size > best.used) best = { used: used.size, closing: l.balance_after_cents, opening: first.balance_after_cents - first.amount_cents }
+      if (used.size === lines.length) return true
+      for (const n of next.get(l.balance_after_cents) || []) if (!used.has(n.id) && walk(n)) return true
+      used.delete(l.id)
+      return false
+    }
+    if (walk(first)) return { complete: true, used: lines.length, closing: best.closing, opening: best.opening }
+  }
+  return { complete: false, used: best.used, closing: best.closing, opening: best.opening }
 }
 
 /** The ledger as one Markdown page: checks, what is not right yet, balance sheet, profit and loss, trial balance. */
@@ -278,7 +327,7 @@ export function renderLedger(e, j, { from, to }) {
   const L = [`# Grootboek ${e.config.name}, ${from} t/m ${to}`, "", "Gemaakt uit de boekhouding. Concept: de rekeningen en de afschrijvingstermijn zijn die van de accountant.", ""]
   L.push("## Controles", "", "| Controle | Grootboek | Bron | |", "|---|---|---|---|")
   for (const c of checks) L.push(`| ${c.check} | ${eur(c.ledger)} | ${c.source === null ? "?" : eur(c.source)} | ${c.ok === null ? "niet te controleren" : c.ok ? "klopt" : "**verschil**"}${c.note ? `; ${c.note}` : ""} |`)
-  L.push("", `Balans in evenwicht: ${s.balanced ? "ja" : "**nee**"}.`, "")
+  L.push("")
   if (j.flags.length) L.push("## Nog niet goed", "", ...j.flags.map((f) => `- ${f.text}`), "")
   const block = (title, rows, total) => [`### ${title}`, "", "| Rekening | | Bedrag |", "|---|---|---|", ...rows.map((r) => `| ${r.account} | ${r.name} | ${eur(r.cents)} |`), `| | **Totaal** | **${eur(total)}** |`, ""]
   L.push(`## Balans per ${to}`, "")

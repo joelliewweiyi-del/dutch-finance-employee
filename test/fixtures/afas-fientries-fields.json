@@ -1,0 +1,201 @@
+{
+ "source": "AFAS OpenAPI 'Mutaties' 9.9.12, components.schemas.FiEntries_POST, https://raw.githubusercontent.com/AFASSoftware/OASContent/refs/heads/main/OpenApiSpecs/profit/en/Mutaties.json (fetched 3 Dec 2026)",
+ "header": {
+  "required": [
+   "Year",
+   "Peri",
+   "JoCo"
+  ],
+  "properties": {
+   "Year": {
+    "type": "integer"
+   },
+   "Peri": {
+    "type": "integer"
+   },
+   "UnId": {
+    "type": "integer"
+   },
+   "JoCo": {
+    "type": "string",
+    "maxLength": 6
+   },
+   "AdDc": {
+    "type": "boolean"
+   },
+   "AdDa": {
+    "type": "boolean"
+   },
+   "PrTp": {
+    "type": "integer"
+   },
+   "AuNu": {
+    "type": "boolean"
+   }
+  }
+ },
+ "line": {
+  "required": [
+   "EnNo",
+   "VaAs",
+   "AcNr",
+   "EnDa",
+   "BpDa"
+  ],
+  "properties": {
+   "EnNo": {
+    "type": "integer"
+   },
+   "VaAs": {
+    "type": "string",
+    "maxLength": 10,
+    "enum": [
+     "1",
+     "2",
+     "3"
+    ]
+   },
+   "AcNr": {
+    "type": "string",
+    "maxLength": 16
+   },
+   "EnDa": {
+    "type": "string"
+   },
+   "BpDa": {
+    "type": "string"
+   },
+   "BpNr": {
+    "type": "string",
+    "maxLength": 32
+   },
+   "InId": {
+    "type": "string",
+    "maxLength": 12
+   },
+   "InI2": {
+    "type": "string",
+    "maxLength": 12
+   },
+   "Ds": {
+    "type": "string",
+    "maxLength": 255
+   },
+   "AmDe": {
+    "type": "number"
+   },
+   "AmCr": {
+    "type": "number"
+   },
+   "VaId": {
+    "type": "string",
+    "maxLength": 3
+   },
+   "CoVc": {
+    "type": "string",
+    "maxLength": 16
+   },
+   "CuId": {
+    "type": "string",
+    "maxLength": 3
+   },
+   "Rate": {
+    "type": "number"
+   },
+   "AmDc": {
+    "type": "number"
+   },
+   "AmCc": {
+    "type": "number"
+   },
+   "DaEx": {
+    "type": "string"
+   },
+   "PaId": {
+    "type": "string",
+    "maxLength": 32
+   },
+   "Judg": {
+    "type": "string",
+    "maxLength": 15
+   },
+   "BlPa": {
+    "type": "boolean"
+   },
+   "AmGa": {
+    "type": "number"
+   },
+   "RsNo": {
+    "type": "integer"
+   },
+   "CmNo": {
+    "type": "integer"
+   },
+   "PaCd": {
+    "type": "string",
+    "maxLength": 5
+   },
+   "AuPa": {
+    "type": "boolean"
+   },
+   "PaBa": {
+    "type": "boolean"
+   },
+   "IB47": {
+    "type": "boolean"
+   },
+   "CaId": {
+    "type": "integer"
+   },
+   "OrNu": {
+    "type": "string",
+    "maxLength": 12
+   },
+   "Mref": {
+    "type": "string",
+    "maxLength": 32
+   },
+   "Fref": {
+    "type": "string",
+    "maxLength": 32
+   },
+   "PrId": {
+    "type": "string",
+    "maxLength": 15
+   },
+   "PoCo": {
+    "type": "string",
+    "maxLength": 50
+   },
+   "BankAccount": {
+    "type": "string",
+    "maxLength": 40
+   },
+   "IdBa": {
+    "type": "integer"
+   },
+   "DdId": {
+    "type": "string",
+    "maxLength": 35
+   },
+   "DaCl": {
+    "type": "integer"
+   },
+   "VaPa": {
+    "type": "boolean"
+   },
+   "DaDp": {
+    "type": "integer"
+   },
+   "AmDp": {
+    "type": "number"
+   },
+   "AcPa": {
+    "type": "number"
+   },
+   "DsId": {
+    "type": "integer"
+   }
+  }
+ }
+}
