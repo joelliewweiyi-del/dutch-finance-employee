@@ -1,4 +1,5 @@
 // Match bank lines to bookings, so every euro that moved has a document behind it.
+import { claimOf } from "./modules/claims.js"
 import { findRule } from "./rules.js"
 
 const DAY = 86400000
@@ -59,8 +60,12 @@ function amountFits(pass, bankCents, bookCents) {
  *
  * Sets on each bank line: match_status = matched | aggregate | ignored | attached | missing,
  * booking_id and match_quality when matched. A line with a manual_booking_id keeps it.
+ *
+ * A booking paid privately (`paid_by`, or on an expense claim; see modules/claims.js) is paid by
+ * the claim's payout, never by a card line: a subscription's next charge has the same amount and
+ * would otherwise take it, and its own missing receipt would not be counted.
  */
-export function matchAll(bankLines, bookings, rules) {
+export function matchAll(bankLines, bookings, rules, { claimPattern } = {}) {
   const taken = new Set()
   const byId = new Map(bookings.map((b) => [b.id, b]))
   for (const l of bankLines) {
@@ -94,7 +99,7 @@ export function matchAll(bankLines, bookings, rules) {
     for (const l of bankLines) {
       if (l.match_status) continue
       for (const b of bookings) {
-        if (taken.has(b.id) || !amountFits(pass, l.amount_cents, expectedBank(b))) continue
+        if (taken.has(b.id) || b.paid_by || claimOf(b, claimPattern) || !amountFits(pass, l.amount_cents, expectedBank(b))) continue
         const d = days(l.date, b.date)
         if (d < pass.lo || d > pass.hi) continue
         const name = nameScore(l.counterparty + " " + l.description, b.counterparty + " " + b.description)

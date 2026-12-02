@@ -4,6 +4,9 @@ All notable changes. Dates are when the version was cut.
 
 ## Unreleased
 
+- A booking paid privately (`paid_by`, or on an expense claim) is never matched to a card line. A
+  subscription's next charge of the same amount took it, so that charge's own missing receipt was
+  not counted.
 - An invoice and its receipt for one payment are flagged on the review screen: the second one read
   says which document it repeats, also across runs. Approving both counted the cost twice.
 - A review file with one row that has no date no longer hides its other documents from the

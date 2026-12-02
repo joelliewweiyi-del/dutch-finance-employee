@@ -94,7 +94,7 @@ function refresh(dir) {
     else delete b.documents_missing
   }
   const c = classify(e.bookings, e.rules)
-  const m = matchAll(e.bank, e.bookings, e.rules)
+  const m = matchAll(e.bank, e.bookings, e.rules, { claimPattern: e.config.modules?.claims?.claim_pattern })
   saveLedger(e)
   return { e, classify: c, match: m }
 }

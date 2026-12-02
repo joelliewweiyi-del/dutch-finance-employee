@@ -168,3 +168,18 @@ test("Qonto: the fetch follows every page", async () => {
   assert.equal(seen.length, 2)
   assert.equal(seen[0].auth, "l:s")
 })
+
+test("a booking paid privately is never matched to a card line, so next month's charge stays without its receipt", () => {
+  // Bara, 2 Dec 2026: X Premium of 21 Sep was on claim JL-2026-001; the 22 Oct card charge of the same 4.00 took it.
+  const onClaim = { id: "bk_x", date: "2026-09-21", direction: "expense", counterparty: "X", total_cents: 400, note: "JL-2026-001 regel 23" }
+  const paidBy = { id: "bk_w", date: "2026-09-20", direction: "expense", counterparty: "Wispr AI, Inc.", total_cents: 1500, paid_by: "Joel" }
+  const own = { id: "bk_f", date: "2026-10-02", direction: "expense", counterparty: "Figma, Inc.", total_cents: 3086 }
+  const line = (id, date, cents, counterparty) => ({ id, date, amount_cents: -cents, counterparty, description: "" })
+  const bank = [line("l1", "2026-10-22", 400, "X CORP. PAID FEATURES"), line("l2", "2026-11-21", 1500, "WISPR"), line("l3", "2026-10-03", 3086, "FIGMA")]
+  matchAll(bank, [onClaim, paidBy, own], [], { claimPattern: "^(JL-\\d{4}-\\d{3})" })
+  assert.deepEqual(bank.map((l) => [l.id, l.match_status, l.booking_id]), [["l1", "missing", undefined], ["l2", "missing", undefined], ["l3", "matched", "bk_f"]])
+  // Without the pattern the note is no claim, as before.
+  const again = [line("l1", "2026-10-22", 400, "X CORP. PAID FEATURES")]
+  matchAll(again, [onClaim], [])
+  assert.equal(again[0].booking_id, "bk_x")
+})
