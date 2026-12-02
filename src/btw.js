@@ -61,7 +61,7 @@ function impliedRate(b) {
   return 0
 }
 
-function selfAssessed(b) {
+export function selfAssessed(b) {
   // Reverse charge: the BTW on the document is usually zero, so it is computed at the rate.
   return b.vat_cents || percentOf(b.base_cents, b.vat_rate || 21)
 }

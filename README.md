@@ -217,6 +217,10 @@ Every run also writes a report per finance function. These cover duplicate booki
 subscriptions, payables, receivables, expense claims, profit and loss, and cash. You can add your
 own in a few lines. See [docs/modules.md](docs/modules.md).
 
+`fm journal` builds the double-entry ledger from the same books: balance sheet, profit and loss,
+trial balance, with checks against the return and the bank's own balance, and the AFAS Profit
+import as files. See [docs/ledger.md](docs/ledger.md).
+
 ## Not supported yet
 
 - The KOR (small business scheme), private use (1d) and margin schemes.

@@ -12,6 +12,8 @@ import { renderReport } from "./report.js"
 import { watch, quarterOf, previousQuarter, bankCoveredUntil } from "./watch.js"
 import { renderDashboard } from "./dashboard.js"
 import { runModules } from "./modules/index.js"
+import { buildJournal, renderLedger } from "./ledger.js"
+import { toFiEntries } from "./afas.js"
 
 const HELP = `fm — Dutch BTW bookkeeping from bank statements and invoices
 
@@ -21,6 +23,9 @@ const HELP = `fm — Dutch BTW bookkeeping from bank statements and invoices
   fm match <dir>                 link bank lines to bookings
   fm report <dir> --quarter 2026-Q3 [--out file] [--lang en]   reports are Dutch unless entity.json has "lang": "en"
   fm watch <dir> [--today YYYY-MM-DD]
+  fm journal <dir> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--afas <outdir>]
+                                 the double-entry ledger: balance sheet, profit and loss, trial balance,
+                                 checks; with --afas also the AFAS FiEntries payloads as files (nothing is sent)
   fm run <dir> [--today YYYY-MM-DD]   import the inbox, classify, match, write reports, watch
   fm approve <dir> "<match>"...  approve the rules with this match text (you checked them)
   fm filed <dir> 2026-Q3 --date YYYY-MM-DD   record that a return is filed
@@ -249,6 +254,23 @@ export async function main(argv) {
       const r = writeReport(e, opt.quarter, today(opt), opt.lang || e.config.lang)
       if (opt.out) fs.copyFileSync(r.file, opt.out)
       return console.log(fs.readFileSync(r.file, "utf8"))
+    }
+    case "journal": {
+      const { e } = refresh(dir)
+      const to = opt.to || today(opt)
+      // From the later of the year start and the books' start.
+      const from = opt.from || [`${to.slice(0, 4)}-01-01`, e.config.start || ""].sort().at(-1)
+      const j = buildJournal(e, { to })
+      const text = renderLedger(e, j, { from, to })
+      fs.mkdirSync(e.p.reports, { recursive: true })
+      fs.writeFileSync(path.join(e.p.reports, `grootboek-${to}.md`), text, "utf8")
+      if (opt.afas) {
+        const { payloads, problems } = toFiEntries(j, e.config.ledger?.afas)
+        fs.mkdirSync(opt.afas, { recursive: true })
+        for (const p of payloads) fs.writeFileSync(path.join(opt.afas, p.name), JSON.stringify(p.body, null, 2) + "\n", "utf8")
+        console.error(`${payloads.length} AFAS payload(s) in ${opt.afas}${problems.length ? `; not ready: ${problems.join("; ")}` : ""}`)
+      }
+      return console.log(text)
     }
     case "watch": {
       const { e } = refresh(dir)

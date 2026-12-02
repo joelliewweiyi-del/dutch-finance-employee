@@ -4,6 +4,10 @@ All notable changes. Dates are when the version was cut.
 
 ## Unreleased
 
+- `fm journal`: the double-entry ledger (inkoop, verkoop, bank, memoriaal) with balance sheet,
+  profit and loss and trial balance, checked against the return per quarter and the bank's own
+  balance; `--afas` writes AFAS FiEntries payloads as files. Fixed assets (`inventaris`) are written
+  off monthly over 36 months. See docs/ledger.md.
 - A bank payout that names an expense claim and pays its total is covered by the claim's bookings
   (`aggregate`). It counted as a payment without a document.
 - Review rows carry `paid_by` and `claim`; Approve keeps them, so a cost paid privately stays on
