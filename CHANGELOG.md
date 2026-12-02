@@ -4,6 +4,9 @@ All notable changes. Dates are when the version was cut.
 
 ## Unreleased
 
+- Payments without a document are counted where a quarter's state is shown: under the report's
+  status line (with their total), in the daily run line, the watch list and the dashboard. They still
+  do not block the return. A draft no longer reads "2 open points" while 46 receipts are missing.
 - Bring your own model: `models.provider` is `"claude-cli"`, `"codex-cli"` (a ChatGPT plan through
   the Codex CLI, no API key) or `"openai"` (any API in the OpenAI chat format). Codex runs with no
   tools and without the user's own Codex plugins or MCP servers.

@@ -73,8 +73,8 @@ BTW you deduct rounds up.
 
 Two more things in the report:
 
-- **Lunchcafe De Voorbeeld, -18,50**, under "Without a document". A card payment with no receipt.
-  It does not block the return, because without a receipt no BTW is deducted for it. Drop the
+- **Lunchcafe De Voorbeeld, -18,50**, under "Without a document", and counted under the status line.
+  A card payment with no receipt. It does not block the return, because without a receipt no BTW is deducted for it. Drop the
   receipt in `documents/` and book it if you want the deduction.
 - **Belastingdienst** and **bank charges** need no invoice, because their rules say `ignore`.
 

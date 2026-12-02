@@ -118,7 +118,7 @@ Nothing that is unclear is guessed. Each problem lands in one place a person rea
 | A file it cannot import | it stays in `inbox/` |
 | A document it cannot place with a company | it stays in `intake/` |
 | A document the model fails to read three days in a row | it is parked, with one message to you |
-| A card payment with no receipt | listed in the report. It does not block, because no BTW is deducted for it |
+| A card payment with no receipt | counted under the report's status line, in the daily run line, the watch list and the dashboard, and listed in the report. It does not block, because no BTW is deducted for it. Test: [test/readiness.test.js](test/readiness.test.js) |
 
 The daily run collects all of this into one message for you in `outbox/<date>.md`, and stays
 silent when nothing needs you. Code: [src/agent/run.js](src/agent/run.js),

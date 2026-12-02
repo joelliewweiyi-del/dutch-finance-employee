@@ -70,6 +70,7 @@ export function entityStatus(e, today) {
     booked: period.length,
     ready: ret.final && to < today && bankUntil >= to,
     open_points: ret.issues.length,
+    no_document: ret.no_document.count,
     issue_kinds: issueKinds,
     form: toForm(ret),
     "5c_cents": ret["5c"],
@@ -152,7 +153,7 @@ export function todo(s, dir) {
 function card(s, dir) {
   const sofar = s.ready ? "" : " so far (draft)"
   const money = !s.booked ? [`nothing booked yet for ${s.quarter}`, "—"] : s["5c_cents"] >= 0 ? ["to pay" + sofar, formatEUR(s["5c_cents"])] : ["to reclaim" + sofar, formatEUR(-s["5c_cents"])]
-  const state = s.ready ? `<span class="chip ok">Ready to file</span>` : !s.ended ? `<span class="chip">Quarter still running${s.open_points ? ` · ${s.open_points} open point${s.open_points === 1 ? "" : "s"}` : ""}</span>` : s.final ? `<span class="chip warn">Draft, bank data incomplete</span>` : `<span class="chip warn">Draft, cannot file yet · ${s.open_points} open point${s.open_points === 1 ? "" : "s"}</span>`
+  const state = (s.ready ? `<span class="chip ok">Ready to file</span>` : !s.ended ? `<span class="chip">Quarter still running${s.open_points ? ` · ${s.open_points} open point${s.open_points === 1 ? "" : "s"}` : ""}</span>` : s.final ? `<span class="chip warn">Draft, bank data incomplete</span>` : `<span class="chip warn">Draft, cannot file yet · ${s.open_points} open point${s.open_points === 1 ? "" : "s"}</span>`) + (s.no_document ? ` <span class="chip warn">${s.no_document} paid without a document</span>` : "")
   const when = !s.ended ? `quarter runs until ${date(s.to)}` : s.days_left < 0 ? `<b class="bad">${-s.days_left} days late</b>` : `${s.days_left} days left`
   const fresh = s.bank_age_days === null ? `<span class="chip bad">no bank data</span>` : `<span class="chip ${s.bank_age_days <= 7 ? "ok" : s.bank_age_days <= 31 ? "warn" : "bad"}">bank data until ${date(s.bank_until)}</span>`
 

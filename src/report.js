@@ -37,6 +37,7 @@ const NL = {
     missing: "document ontbreekt",
   },
   noDoc: (n) => `Zonder document (${n}):`,
+  noDocHead: (n, eur) => `**${n} betaling${n === 1 ? "" : "en"} zonder document** (${eur}). De btw daarop trekt u niet af. Zoek de bonnen, of geef een regel met bank "ignore" waar geen document hoort.`,
   missingHead: ["Datum", "Wederpartij", "Bedrag"],
 }
 
@@ -82,6 +83,7 @@ const EN = {
     missing: "document missing",
   },
   noDoc: (n) => `Without a document (${n}):`,
+  noDocHead: (n, eur) => `**${n} payment${n === 1 ? "" : "s"} without a document** (${eur}). No BTW is deducted on them. Find the receipts, or give a rule with bank "ignore" where no document belongs.`,
   missingHead: ["Date", "Counterparty", "Amount"],
 }
 
@@ -103,6 +105,10 @@ export function renderReport({ entity, quarter, due, ret, bankLines, bookings, t
   const bankUntil = coveredUntil ?? bankLines.reduce((m, l) => (l.date > m ? l.date : m), "")
   L.push(open ? T.open(open) : !today || today <= ret.to ? T.running(ret.to) : bankUntil < ret.to ? T.bankShort(bankUntil, ret.to) : T.ready)
   L.push("")
+  if (ret.no_document.count) {
+    L.push(T.noDocHead(ret.no_document.count, formatEUR(ret.no_document.cents)))
+    L.push("")
+  }
   const f = toForm(ret)
   L.push(T.form)
   L.push("")

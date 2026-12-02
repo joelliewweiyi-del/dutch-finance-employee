@@ -251,7 +251,7 @@ export async function runAgent(dir, opts = {}) {
         const waiting = fs.existsSync(review) ? fs.readdirSync(review).filter((f) => f.endsWith(".csv")).length : 0
         if (waiting) messages.push(`${r.entity}: ${waiting} file(s) of bookings read by the model wait for your check in inbox/review`)
         const proposed = readRules(path.join(d, "rules.csv")).filter((x) => x.status === "proposed").length
-        const open = r.reports.map((x) => `${x.quarter}: ${x.open} open`).join(", ")
+        const open = r.reports.map((x) => `${x.quarter}: ${x.open} open${x.no_document ? `, ${x.no_document} paid without a document` : ""}`).join(", ")
         summary.push(`${r.entity}: ${r.bank_lines} bank lines, ${r.bookings} bookings, ${proposed} proposed rules; ${open}`)
       } catch (err) {
         errors.push(`${name(d)} run: ${err.message}`)

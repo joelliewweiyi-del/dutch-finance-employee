@@ -200,6 +200,10 @@ export function computeReturn(bookings, { from, to }, { bank = [], pending = [] 
     if (!realDate(p.date) || (p.date >= from && p.date <= to))
       issues.push({ kind: "pending_review", id: p.document, text: `${p.date || "no date"} ${p.document}: read by the model, waiting for your check in inbox/review` })
 
+  // Money that went out with no document booked does not make the return wrong, so it does not block,
+  // but its BTW is given away: every place that shows how far the quarter is counts it.
+  const noDoc = bank.filter((l) => l.date >= from && l.date <= to && l.amount_cents < 0 && (l.match_status === "missing" || l.match_status === "attached"))
+
   const v5a = sum(["1a", "1b", "1c", "2a", "4a", "4b"], (k) => r[k].btw)
   return {
     from,
@@ -211,6 +215,7 @@ export function computeReturn(bookings, { from, to }, { bank = [], pending = [] 
     "5c": v5a - v5b.btw,
     bookings: inPeriod.length,
     issues,
+    no_document: { count: noDoc.length, cents: noDoc.reduce((s, l) => s - l.amount_cents, 0), ids: noDoc.map((l) => l.id) },
     final: issues.length === 0,
   }
 }

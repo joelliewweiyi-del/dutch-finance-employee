@@ -116,7 +116,7 @@ function writeReport(e, quarter, t, lang = e.config.lang) {
   fs.mkdirSync(e.p.reports, { recursive: true })
   const file = path.join(e.p.reports, `btw-${quarter}.md`)
   fs.writeFileSync(file, text, "utf8")
-  return { quarter, file, final: ret.final, open: ret.issues.length, "5c": ret["5c"] }
+  return { quarter, file, final: ret.final, open: ret.issues.length, no_document: ret.no_document.count, "5c": ret["5c"] }
 }
 
 /** Run the modules and write each one's report to reports/<name>.md. */

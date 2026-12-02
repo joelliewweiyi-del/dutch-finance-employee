@@ -96,7 +96,8 @@ export function watch({ config, bank, bookings, pending = [] }, today, { missing
     const ret = computeReturn(bookings, { from, to }, { bank, pending })
     const owed = ret["5c"] > 0 ? `to pay ${formatEUR(ret["5c"])}` : `to reclaim ${formatEUR(-ret["5c"])}`
     const gap = bankUntil < to ? `, bank data stops on ${bankUntil || "(none yet)"}` : ""
-    const state = ret.final && !gap ? "ready to file" : `${ret.issues.length} open item(s)${gap}`
+    const noDoc = ret.no_document.count ? `, ${ret.no_document.count} payment(s) without a document` : ""
+    const state = (ret.final && !gap ? "ready to file" : `${ret.issues.length} open item(s)${gap}`) + noDoc
     out.push({ level: "act", text: `${name}: BTW return ${q} is due ${due} (${left < 0 ? `${-left} days late` : `${left} days`}), ${state}, ${owed}` })
   }
 
