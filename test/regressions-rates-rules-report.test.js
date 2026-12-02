@@ -97,6 +97,8 @@ test("a filed quarter's report says it is filed and never asks to file it again;
   assert.match(renderReport({ ...base, lang: "en" }), /\*\*Filed on 2026-10-26\.\*\* Do not file it again\./)
   assert.match(renderReport({ ...base, ret: computeReturn([], Q3), bookings: [] }), /\*\*Ingediend op 2026-10-26\.\*\* Niet opnieuw indienen\.\n/, "nothing open: only the filed line")
   assert.match(renderReport({ ...base, entity: { name: "V", filed: { "2026-Q2": "2026-07-20" } } }), /CONCEPT/, "another quarter's filing does not count")
+  // Badhus keeps a note, not a date: "filed 2026-10-18 14:19: 1a ...".
+  assert.match(renderReport({ ...base, entity: { name: "V", filed: { "2026-Q3": "filed 2026-10-18 14:19: 5a 17.874" } } }), /\*\*Ingediend\.\*\* \(filed 2026-10-18 14:19: 5a 17\.874\) Niet opnieuw indienen\./)
 })
 
 test("the dashboard's commands name the folder that was given, not only its last part", () => {
