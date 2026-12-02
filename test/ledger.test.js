@@ -92,7 +92,9 @@ test("a fixed asset from 450 euro is written off over 36 months, one entry per e
   assert.equal(all.length, 36)
   assert.equal(all.reduce((s, x) => s + x.lines[0].cents, 0), 142893)
   const mouse = bk({ id: "m", counterparty: "Apple", total_cents: 9900, vat_cents: 1718, base_cents: 8182, category: "inventaris" })
-  assert.equal(buildJournal(entity([mouse]), { to: "2026-08-31" }).entries[0].lines[0].account, "4999")
+  const small = buildJournal(entity([mouse]), { to: "2026-08-31" })
+  assert.equal(small.entries[0].lines[0].account, "4999")
+  assert.ok(small.flags.some((f) => /inventaris below 450 euro .*a cost on 4999/.test(f.text)))
 })
 
 test("the balance sheet and profit and loss, by hand: a paid sale and an unpaid purchase in an open quarter", () => {
@@ -176,7 +178,12 @@ test("AFAS: the agent's depreciation goes along only when asked; AFAS may write 
   const j = buildJournal(entity([mac]), { to: "2026-11-30" })
   const names = (afas) => toFiEntries(j, { unit: 3, vat: { binnenland21: "5" }, ...afas }).payloads.map((p) => p.name)
   assert.deepEqual(names({}), ["inkoop-2026-10.json"])
-  assert.deepEqual(names({ depreciation: true }), ["inkoop-2026-10.json", "memoriaal-2026-10.json", "memoriaal-2026-11.json"])
+  assert.deepEqual(names({ depreciation: true }), ["inkoop-2026-10.json", "memoriaal-2026-10.json", "memoriaal-2026-11.json"])  // An ended quarter: AFAS settles its own BTW, so the agent's settlement stays out unless asked (second critic, 3 Dec 2026).
+  const ended = buildJournal(entity([bk({ id: "b1" })]), { to: "2026-10-31" })
+  assert.equal(ended.entries.filter((x) => x.kind === "btw").length, 1)
+  const out = (afas) => toFiEntries(ended, { unit: 3, vat: { binnenland21: "5" }, ...afas }).payloads.map((p) => p.name)
+  assert.deepEqual(out({}), ["inkoop-2026-08.json"])
+  assert.deepEqual(out({ btw_settlement: true }), ["inkoop-2026-08.json", "memoriaal-2026-09.json"])
 })
 
 test("fm journal writes the ledger page; --afas refuses while VAT codes are missing, and writes once they are there", () => {

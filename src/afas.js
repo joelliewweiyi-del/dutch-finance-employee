@@ -6,7 +6,8 @@ const amount = (cents) => Math.round(cents) / 100
 /** Returns { payloads: [{ name, body }], problems: [text] }. Throws when no administration number is set. */
 export function toFiEntries({ entries }, afas = {}) {
   // AFAS's own fixed-asset module may write off the assets; the agent's depreciation goes along only when asked.
-  entries = entries.filter((x) => x.kind !== "depreciation" || afas.depreciation === true)
+  // AFAS settles BTW from its own VAT codes, so the agent's quarter settlement goes along only when asked.
+  entries = entries.filter((x) => (x.kind !== "depreciation" || afas.depreciation === true) && (x.kind !== "btw" || afas.btw_settlement === true))
   if (!Number.isInteger(afas.unit)) throw new Error('entity.json "ledger.afas.unit" must be the AFAS administration number (UnId), e.g. 3. Ask the AFAS administrator which number Bara has.')
   const journals = { ...JOURNALS, ...(afas.journals || {}) }
   const accounts = afas.accounts || {}

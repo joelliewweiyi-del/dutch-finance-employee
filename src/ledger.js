@@ -92,7 +92,10 @@ export function buildJournal(e, { to }) {
     const category = b.category || findRule(e.rules, b.counterparty, b.direction)?.category || ""
     const acc = categories[category.toLowerCase()]
     // Below 450 euro excluding BTW an item is a cost, not a fixed asset.
-    if (acc === "0210" && (b.base_cents ?? b.total_cents - (b.vat_cents || 0)) < 45000) return "4999"
+    if (acc === "0210" && (b.base_cents ?? b.total_cents - (b.vat_cents || 0)) < 45000) {
+      flag(`small:${b.id}`, `${b.date} ${b.counterparty} ${formatEUR(b.total_cents)}: inventaris below 450 euro excluding BTW, so a cost on 4999, not a fixed asset.`)
+      return "4999"
+    }
     if (acc && chart[acc]) return acc
     if (b.direction === "income") return "8000"
     flag(`category:${b.counterparty}`, `${b.counterparty}: no category${category ? ` "${category}" in the chart` : ""}, so its costs are on 4999 Overige kosten. Give it one in rules.csv.`)

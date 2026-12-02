@@ -63,7 +63,8 @@ Field names and limits are AFAS's own: OpenAPI spec "Mutaties" 9.9.12, `POST /co
   return from those codes. A test checks every field against the schema, vendored in
   `test/fixtures/afas-fientries-fields.json`.
 - The depreciation entries go along only with `"depreciation": true`; AFAS's own fixed-asset module may
-  write the assets off instead.
+  write the assets off instead. The quarter's BTW settlement goes along only with
+  `"btw_settlement": true`: AFAS settles BTW itself from the VAT codes.
 - `Peri` is the month: right for an administration with twelve periods. A first financial year that
   runs longer than a calendar year needs its own setting; not built.
 
