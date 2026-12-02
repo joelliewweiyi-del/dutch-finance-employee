@@ -92,7 +92,8 @@ ${TYPES_HELP}
 ${source}`
 }
 
-export const CSV_HEAD = "date,direction,counterparty,description,invoice_number,total,vat,vat_rate,btw_type,document,due_date,status,note"
+// paid_by and claim: a cost paid privately keeps its claim through review (modules/claims.js).
+export const CSV_HEAD = "date,direction,counterparty,description,invoice_number,total,vat,vat_rate,btw_type,document,due_date,status,note,paid_by,claim"
 const q = (v) => (/[",\n]/.test(String(v ?? "")) ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? ""))
 
 /** The gate's verdict as words for the review note. */
@@ -137,7 +138,7 @@ export function toRow(a, doc, gate = null, books = null) {
   if (a.confidence && a.confidence !== "high") problems.push(`model confidence ${a.confidence}`)
   const euros = (c) => (c / 100).toFixed(2)
   const row = [a.date, a.direction, a.counterparty, a.description, a.invoice_number, euros(total), euros(vat), a.vat_rate ?? "", a.btw_type || "", doc, "", "",
-    `read by model; check against the document${doubts.map((d) => "; CHECK: " + d).join("")}${gate ? "; " + gateNote(gate) : ""}${problems.length ? "; " + problems.join("; ") : ""}${a.country ? "; country " + a.country : ""}${a.reverse_charge ? "; reverse charge" : ""}`]
+    `read by model; check against the document${doubts.map((d) => "; CHECK: " + d).join("")}${gate ? "; " + gateNote(gate) : ""}${problems.length ? "; " + problems.join("; ") : ""}${a.country ? "; country " + a.country : ""}${a.reverse_charge ? "; reverse charge" : ""}`, "", ""]
   return [row.map(q).join(","), [...doubts, ...problems]]
 }
 

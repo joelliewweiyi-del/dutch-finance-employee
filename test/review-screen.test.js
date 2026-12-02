@@ -1,4 +1,5 @@
 // The review screen: a local server, attacked the way a hostile page or a typo would. Invented data.
+import { parseBookingsCsv } from "../src/import/bookings-csv.js"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"
@@ -85,6 +86,18 @@ test("only files inside documents/ are served", async () => {
     assert.equal((await get("../../secret.txt")).status, 404)
     assert.equal((await get("entity.json")).status, 404)
     assert.equal((await fetch(`${base}/doc?e=alfa&p=documents/a.pdf`)).status, 403, "no token")
+  })
+})
+
+test("approve keeps who paid privately and the claim, so the claim module and the matcher see it", async () => {
+  // Bara, 2 Dec 2026: claim rows lost their claim id when approved; the matcher then paired them with a card charge.
+  await withServer(async ({ s, base, co }) => {
+    const r = await fetch(`${base}/approve`, { method: "POST", headers: { "X-Token": s.token, "Content-Type": "application/json" }, body: body({ fields: { ...fields, paid_by: "Noam", claim: "NV-2026-001" } }) })
+    assert.equal(r.status, 200, await r.text())
+    const file = fs.readdirSync(path.join(co, "inbox")).find((f) => f.startsWith("approved-"))
+    const [b] = parseBookingsCsv(fs.readFileSync(path.join(co, "inbox", file), "utf8"))
+    assert.equal(b.paid_by, "Noam")
+    assert.equal(b.claim, "NV-2026-001")
   })
 })
 

@@ -28,8 +28,8 @@ import { parseCsv } from "../csv.js"
 export { parseCsv }
 
 const FIELDS = CSV_HEAD.split(",")
-const EDITABLE = ["date", "direction", "counterparty", "description", "invoice_number", "total", "vat", "vat_rate", "btw_type", "due_date"]
-const OPTIONAL = ["description", "invoice_number", "vat_rate", "due_date"]
+const EDITABLE = ["date", "direction", "counterparty", "description", "invoice_number", "total", "vat", "vat_rate", "btw_type", "due_date", "paid_by", "claim"]
+const OPTIONAL = ["description", "invoice_number", "vat_rate", "due_date", "paid_by", "claim"]
 
 /** One CSV line; a line break inside a field becomes a space, so line-based readers stay safe. */
 export const csvLine = (values) => values.map((v) => String(v ?? "").replace(/[\r\n]+/g, " ")).map((v) => (/[",]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)).join(",")
