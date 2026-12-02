@@ -26,7 +26,7 @@ The ledger is a draft for the accountant. The chart and the depreciation term ar
 
 The cost account comes from the counterparty's category in `rules.csv` (`software` 4000, `compute`
 and `hosting` 4010, `telecom` 4020, `marketing` 4300, `representatie` 4310, `advies` 4400,
-`administratie` 4410, `bankkosten` 4500, `belastingen` 4600, `uitbesteed_werk` 4700, `inkopen` 7000).
+`administratie` 4410, `bankkosten` 4500, `belastingen` 4600, `uitbesteed_werk` 4700, `inkopen` 7000, `btw` 1550).
 A counterparty without one lands on 4999 Overige kosten and is named on the page. A company adds
 accounts and categories in `entity.json`:
 

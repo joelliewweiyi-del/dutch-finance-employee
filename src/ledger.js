@@ -43,7 +43,7 @@ export const CATEGORIES = {
   software: "4000", compute: "4010", hosting: "4010", huisvesting: "4100", reis: "4200", marketing: "4300",
   advies: "4400", notaris: "4400", bankkosten: "4500", belastingen: "4600", koersverschil: "4900",
   omzet: "8000", inventaris: "0210", representatie: "4310", administratie: "4410", uitbesteed_werk: "4700",
-  inkopen: "7000", overig: "4999", overige: "4999", telecom: "4020",
+  inkopen: "7000", overig: "4999", overige: "4999", telecom: "4020", btw: "1550",
 }
 
 const REVERSE = new Set(["verlegd", "icl_verwerving", "import"])
