@@ -63,7 +63,7 @@ test("fm filed records the figures and keeps the quarter's bookings", () => {
 })
 
 test("the opening balance comes from entity.json, must balance, is named when missing, and goes to AFAS only when asked", () => {
-  const bank = [line({ id: "l1", date: "2026-08-01", amount_cents: 0, balance_after_cents: 50000 })]
+  const bank = [line({ id: "l1", date: "2026-08-01", amount_cents: 1000, balance_after_cents: 51000 })]
   const none = buildJournal(entity([], []), { to: "2026-08-31" })
   assert.ok(none.flags.some((f) => f.key === "opening" && /No opening balance: share capital/.test(f.text)))
   const opening = { date: "2026-07-01", lines: [{ account: "1100", amount: 500 }, { account: "0500", amount: -500 }] }
@@ -74,7 +74,7 @@ test("the opening balance comes from entity.json, must balance, is named when mi
   assert.deepEqual(s.balance.equity.find((r) => r.account === "0500"), { account: "0500", name: "Geplaatst kapitaal", cents: 50000 })
   assert.equal(s.balance.totalAssets, s.balance.totalLiabilities)
   const chain = crossChecks(e, j, { to: "2026-08-31" }).find((c) => /balance chain/.test(c.check))
-  assert.equal(chain.ledger, 50000, "the bank's opening is in the opening entry, not added twice")
+  assert.deepEqual([chain.ledger, chain.source, chain.ok], [51000, 51000, true], "the bank's opening is in the opening entry, not added twice")
   assert.throws(() => buildJournal(entity([], [], { ledger: { opening: { date: "2026-07-01", lines: [{ account: "1100", amount: 500 }] } } }), { to: "2026-08-31" }), /journal entry opening does not balance/)
   assert.deepEqual(postable(j.entries, {}).filter((x) => x.kind === "opening"), [])
   assert.equal(postable(j.entries, { opening: true }).filter((x) => x.kind === "opening").length, 1)
