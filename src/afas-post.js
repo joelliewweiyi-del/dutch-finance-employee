@@ -68,8 +68,8 @@ export function planPostings(j, afas, log, { to }) {
     const voucher = voucherOf(x.id, version)
     if (`R${voucher}`.length > LIMITS.BpNr) own.add(`entry ${x.id} is too long for an AFAS voucher number (BpNr, ${LIMITS.BpNr} characters) with its version and reversal mark`)
     const fresh = { ...item("new", { id: x.id, journal: x.journal, date: x.date, lines, version, voucher, hash }, afas), problems: [...own] }
-    // A reversal and its new version are one pair: sorted at the earlier month, reversal first, and they wait together (third critic, 3 Dec 2026).
-    const group = rev && rev.on < fresh.on ? rev.on.slice(0, 7) : fresh.on.slice(0, 7)
+    // A reversal and its new version are one pair: sorted at the new version's month, reversal first, and they wait together (third critic, 3 Dec 2026).
+    const group = fresh.on.slice(0, 7)
     if (rev) items.push({ ...rev, group })
     items.push({ ...fresh, group })
   }
@@ -102,7 +102,7 @@ export async function vouchersInAfas(client, unit) {
 function apply(log, it, afasEntry, at) {
   if (it.kind === "new") log.versions = { ...(log.versions || {}), [it.id]: it.version }
   if (it.kind === "new") log.entries[it.id] = { version: it.version, voucher: it.voucher, hash: it.hash, journal: it.journal, date: it.date, on: it.on, lines: it.lines, afas_entry: afasEntry, posted_at: at }
-  else if (log.entries[it.id]?.voucher === it.voucher.slice(1)) delete log.entries[it.id]
+  else delete log.entries[it.id]
   log.history.push({ at, kind: it.kind, id: it.id, voucher: it.voucher, afas_entry: afasEntry })
 }
 

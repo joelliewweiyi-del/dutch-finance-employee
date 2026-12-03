@@ -97,7 +97,11 @@ hand), and sends nothing. With `--send` it needs `FM_AFAS_ENV` (the environment 
   changed goes as a reversal (debit and credit swapped, "Correctie: " before the text) and then the
   new version; a new text alone does not. An entry that left the ledger is reversed.
 - `ledger.afas.closed_through` ("YYYY-MM"): the last period AFAS has closed. An entry dated in a closed
-  period is booked on the first day after it (`EnDa`), keeping its own `BpDa`.
+  period is booked on the first day after it (`EnDa`), keeping its own `BpDa`. `fm afas check` counts the
+  ledger by entry date, so a check through a closed month shows such an entry as a difference; check
+  through a later month.
+- A reversal and its new version go as a pair: at the new version's month, reversal first, and they
+  wait together. An entry moved to another month is never left in AFAS twice.
 - A month with an entry that has no BTW type waits, with every month after it: AFAS makes its BTW
   return from the VAT codes. A missing VAT code sends nothing at all.
 - The opening balance, depreciation and the BTW settlement go along only with `"opening": true`,
