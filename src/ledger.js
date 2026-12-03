@@ -191,7 +191,8 @@ export function buildJournal(e, { to }) {
     let ym = b.date.slice(0, 7)
     for (let n = 1; n <= DEPRECIATION_MONTHS && monthEnd(ym) <= to; n++, ym = nextMonth(ym)) {
       const amount = n === DEPRECIATION_MONTHS ? cost - per * (DEPRECIATION_MONTHS - 1) : per
-      entries.push({ id: `dep-${b.id}-${ym}`, date: monthEnd(ym), journal: "memoriaal", kind: "depreciation", source: b.id, description: `Afschrijving ${b.counterparty} ${n}/${DEPRECIATION_MONTHS}`, invoice: "", lines: [line("4800", amount), line("0219", -amount)] })
+      // Short enough for an AFAS voucher number with a version and a reversal mark (second critic, 3 Dec 2026).
+      entries.push({ id: `d${ym.replace("-", "")}-${b.id.replace(/^bk_/, "")}`, date: monthEnd(ym), journal: "memoriaal", kind: "depreciation", source: b.id, description: `Afschrijving ${b.counterparty} ${n}/${DEPRECIATION_MONTHS}`, invoice: "", lines: [line("4800", amount), line("0219", -amount)] })
     }
     flag(`asset:${b.id}`, `${b.counterparty} ${formatEUR(cost)} is a fixed asset, written off over ${DEPRECIATION_MONTHS} months. The term is the accountant's call.`)
   }

@@ -6,15 +6,18 @@ export function afasClient({ env = process.env.FM_AFAS_ENV, token = process.env.
   const digits = String(env).replace(/[^0-9]/g, "")
   const base = `https://${digits}.rest.afas.online/profitrestservices`
   const headers = { Authorization: `AfasToken ${Buffer.from(token, "utf8").toString("base64")}`, Accept: "application/json", "Accept-Language": "nl-nl" }
-  // An HTTP answer that is not OK means AFAS refused and booked nothing; `refused` tells it apart from a lost answer.
+  // AFAS refused, and booked nothing, only on a 4xx or on its own error body; a gateway's 502/503/504 may follow a booking (second critic, 3 Dec 2026).
   const refusal = async (res, what) => {
     let detail = ""
+    let afasBody = false
     try {
       const body = await res.json()
       detail = body.externalMessage || body.message || ""
+      afasBody = Boolean(body.externalMessage || body.profitLogReference)
     } catch {}
+    const refused = (res.status >= 400 && res.status < 500) || (res.status === 500 && afasBody)
     const fix = res.status === 401 || res.status === 403 ? "the token is wrong or lacks this connector: ask the AFAS administrator to check the app connector" : res.status >= 500 ? "AFAS refused it; read the message, fix the entry, the codes or ledger.afas.closed_through, then run again" : "check the request"
-    return Object.assign(new Error(`AFAS ${what}: HTTP ${res.status}${detail ? ` (${detail})` : ""}; ${fix}`), { refused: true })
+    return Object.assign(new Error(`AFAS ${what}: HTTP ${res.status}${detail ? ` (${detail})` : ""}; ${refused ? fix : "no answer from AFAS itself"}`), { refused })
   }
   return {
     async post(connector, body) {

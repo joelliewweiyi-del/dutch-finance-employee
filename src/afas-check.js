@@ -1,5 +1,6 @@
 // What AFAS holds against the ledger itself, per account through a month: AFAS's own count is the second source, not the log (Rule 18.2; critic, 3 Dec 2026).
 import { entryLines, postable } from "./afas.js"
+import { looksOurs } from "./afas-post.js"
 
 const cents = (n) => Math.round((Number(n) || 0) * 100)
 const idOf = (voucher) => String(voucher ?? "").replace(/^R/, "").replace(/~\d+$/, "")
@@ -20,7 +21,7 @@ export function compareWithAfas(j, afas, rows, { to, log = { entries: {}, histor
   for (const r of rows) {
     if (`${r.Year}-${String(r.Period).padStart(2, "0")}` > to) continue
     const net = cents(r.AmtDebit) - cents(r.AmtCredit)
-    if (ids.has(idOf(r.VoucherNo))) {
+    if (ids.has(idOf(r.VoucherNo)) || looksOurs(r.VoucherNo)) {
       matched++
       actual.set(String(r.AccountNo), (actual.get(String(r.AccountNo)) || 0) + net)
     } else {

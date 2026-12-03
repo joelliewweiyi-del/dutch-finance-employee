@@ -6,7 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { buildJournal, trialBalance } from "../src/ledger.js"
-import { planPostings, sendPlan, readLog, vouchersInAfas, settlePending } from "../src/afas-post.js"
+import { planPostings, sendPlan, readLog, vouchersInAfas, settlePending, looksOurs } from "../src/afas-post.js"
 import { compareWithAfas } from "../src/afas-check.js"
 import { afasClient } from "../src/afas-client.js"
 import { parseChart, proposeMapping } from "../src/afas-map.js"
@@ -143,6 +143,9 @@ test("a month with an untyped entry waits, with every month after it; a missing 
   assert.deepEqual(plan.items.map((i) => i.id), ["b1"])
   assert.deepEqual([plan.waiting.from, plan.waiting.count], ["2026-09", 2])
   assert.match(plan.waiting.untyped[0], /Railway/)
+  assert.deepEqual(plan.problems, [], "a waiting entry's missing code does not block what goes")
+  const sent = await sendPlan(plan, { client: fakeAfas(), file: tmpLog(), log: readLog(tmpLog()), unit: 3, held: new Set() })
+  assert.deepEqual(sent.sent.map((x) => x.voucher), ["b1"])
   const noCode = planPostings(buildJournal(entity([bk({ id: "b1" })]), { to: "2026-08-28" }), { unit: 3 }, readLog(tmpLog()), { to: "2026-08" })
   await assert.rejects(sendPlan(noCode, { client: fakeAfas(), file: tmpLog(), log: readLog(tmpLog()), unit: 3, held: new Set() }), /nothing sent: no AFAS VAT code/)
   assert.throws(() => planPostings(buildJournal(e, { to: "2026-08-28" }), AFAS, { unit: 7, entries: {}, history: [] }, { to: "2026-08" }), /log is for AFAS administration 7/)
@@ -211,4 +214,34 @@ test("fm afas post without --send shows the plan and its problems and sends noth
   assert.notEqual(send.status, 0)
   assert.match(send.stderr, /FM_AFAS_ENV .*not set/)
   assert.ok(!fs.existsSync(path.join(dir, "afas", "posted.json")))
+})
+
+test("an entry of ours in AFAS that no log knows stops the send and shows in the check, even after it left the ledger", async () => {
+  const id = (n) => `bk_${String(n).padStart(16, "0")}`
+  const file = tmpLog()
+  const afas = fakeAfas()
+  await postThrough(entity([bk({ id: id(1) }), bk({ id: id(5), date: "2026-08-11" })]), "2026-08", AFAS, file, afas)
+  // The log goes back to a commit before b5 was posted, and b5 leaves the books.
+  const old = tmpLog()
+  const full = readLog(file)
+  delete full.entries[id(5)]
+  const restoredLog = { ...full, history: full.history.filter((h) => h.id !== id(5)) }
+  await assert.rejects(sendPlan(planPostings(buildJournal(entity([bk({ id: id(1) })]), { to: "2026-08-28" }), AFAS, restoredLog, { to: "2026-08" }), { client: afas, file: old, log: restoredLog, unit: 3, held: await vouchersInAfas(afas, 3) }), new RegExp(`AFAS already holds voucher\\(s\\) ${id(5)}`))
+  const r = compareWithAfas(buildJournal(entity([bk({ id: id(1) })]), { to: "2026-08-31" }), AFAS, afas.booked, { to: "2026-08" })
+  assert.ok(r.differences.some((d) => d.account === "1600" && d.afas === 2 * d.ledger), "the extra entry is a difference, not someone else's line")
+  assert.ok(looksOurs("Rbk_0000000000000005~2") && looksOurs("d202610-0123456789abcdef") && !looksOurs("AFS-9"))
+})
+
+test("every voucher fits AFAS's 32 characters with a version and a reversal mark; an id that cannot is a problem, not a crash", () => {
+  const mac = bk({ id: "bk_0123456789abcdef", date: "2026-10-12", total_cents: 172900, vat_cents: 30007, base_cents: 142893, category: "inventaris" })
+  const j = buildJournal(entity([mac]), { to: "2026-12-31" })
+  for (const x of j.entries) assert.ok(`R${x.id}~99`.length <= 32, x.id)
+  const long = planPostings(buildJournal(entity([bk({ id: "taxhacker-0123456789abcdef0123456789" })]), { to: "2026-08-28" }), AFAS, readLog(tmpLog()), { to: "2026-08" })
+  assert.match(long.problems[0], /too long for an AFAS voucher number/)
+})
+
+test("a gateway's 502, 503 or 504, or a 500 without AFAS's own error, may follow a booking: it is no refusal", async () => {
+  const answer = (status, body) => afasClient({ env: "1", token: "t", fetchImpl: async () => ({ ok: false, status, json: async () => (body === undefined ? Promise.reject(new Error("html")) : body) }) })
+  for (const [status, body, refused] of [[504, undefined, false], [502, undefined, false], [503, {}, false], [500, undefined, false], [500, { externalMessage: "Boekjaar is afgesloten", profitLogReference: "x" }, true], [400, {}, true], [401, {}, true]])
+    await assert.rejects(answer(status, body).post("FiEntries", {}), (err) => err.refused === refused, `${status}`)
 })

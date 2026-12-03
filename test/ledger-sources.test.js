@@ -65,6 +65,8 @@ test("fm filed records the figures and keeps the quarter's bookings", () => {
   const snap = JSON.parse(fs.readFileSync(path.join(dir, "returns", "2026-Q3-filed-bookings.json"), "utf8"))
   assert.ok(snap.bookings.length > 0 && snap.bookings.every((b) => b.date >= "2026-07-01" && b.date <= "2026-09-30"))
   assert.notEqual(spawnSync("node", ["bin/fm.js", "filed", dir, "2026-Q3", "--date", "2026-10-20", "--5a", "1.671"], { encoding: "utf8" }).status, 0)
+  const bare = spawnSync("node", ["bin/fm.js", "filed", dir, "2026-Q3", "--date", "2026-10-20", "--5a", "--5b", "288"], { encoding: "utf8" })
+  assert.notEqual(bare.status, 0, "--5a without a figure is not stored as 1")
 })
 
 test("the opening balance comes from entity.json, must balance, is named when missing, and goes to AFAS only when asked", () => {

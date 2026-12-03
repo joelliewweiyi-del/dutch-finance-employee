@@ -262,12 +262,12 @@ async function afasCommand(sub, dir, file, opt) {
         console.log(`the unanswered call for voucher ${settled.voucher}: AFAS ${settled.booked ? "holds it, so it is in the log now" : "does not hold it, so it is planned again"}`)
       }
     } else if (log.pending) console.log(`the call for voucher ${log.pending.voucher} has no answer yet; --send looks it up in AFAS first`)
-    const plan = planPostings(j, afas, log, { to: opt.to, from: afas.from || "" })
+    const plan = planPostings(j, afas, log, { to: opt.to })
     const preview = path.join(e.p.dir, "afas", "preview.json")
     fs.mkdirSync(path.dirname(preview), { recursive: true })
     fs.writeFileSync(preview, JSON.stringify({ note: "a preview: never import this file into AFAS by hand; fm afas post --send posts and keeps the log", through: opt.to, items: plan.items.map((i) => ({ kind: i.kind, voucher: i.voucher, on: i.on, body: i.body })) }, null, 1) + "\n")
     const count = (k) => plan.items.filter((i) => i.kind === k).length
-    console.log(`${e.config.name}: through ${opt.to}: ${count("new")} to post, ${count("reversal")} reversal(s), ${plan.unchanged} already in AFAS. Preview in ${preview}`)
+    console.log(`${e.config.name}: through ${opt.to}: ${count("new")} to post, ${count("reversal")} reversal(s), ${plan.unchanged} unchanged since the log. Preview in ${preview}`)
     for (const i of plan.items) console.log(`  ${i.kind === "new" ? "+" : "-"} ${i.on}${i.on !== i.date ? ` (dated ${i.date}; its period is closed)` : ""} ${i.journal} ${i.voucher}${i.gone ? " (left the ledger)" : ""} ${eur(i.lines.reduce((s, l) => s + l.AmDe, 0))}`)
     if (plan.waiting) console.log(`waiting: ${plan.waiting.count} item(s) from ${plan.waiting.from} on, because these have no BTW type:\n${plan.waiting.untyped.map((t) => `  ${t}`).join("\n")}`)
     if (plan.problems.length) console.log(`cannot be sent yet: ${plan.problems.join("; ")}. Add the codes to entity.json "ledger.afas".`)
@@ -393,8 +393,9 @@ export async function main(argv) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(opt.date || "")) throw new Error("--date YYYY-MM-DD is required: the day the return was filed")
       const e = loadEntity(dir)
       e.config.filed = { ...(e.config.filed || {}), [quarter]: opt.date }
-      const figures = Object.fromEntries(["5a", "5b", "5c"].filter((k) => opt[k] !== undefined).map((k) => [k, Number(opt[k])]))
-      if (Object.values(figures).some((n) => !Number.isInteger(n))) throw new Error("--5a, --5b and --5c are whole euros as on the form, e.g. --5a 1671")
+      const given = ["5a", "5b", "5c"].filter((k) => opt[k] !== undefined)
+      if (given.some((k) => !/^-?\d+$/.test(String(opt[k])))) throw new Error("--5a, --5b and --5c are whole euros as on the form, e.g. --5a 1671")
+      const figures = Object.fromEntries(given.map((k) => [k, Number(opt[k])]))
       if (Object.keys(figures).length) e.config.filed_figures = { ...(e.config.filed_figures || {}), [quarter]: figures }
       fs.writeFileSync(e.p.config, JSON.stringify(e.config, null, 2) + "\n")
       // The snapshot is what was filed: written once, so a second fm filed for a typo keeps it (critic, 3 Dec 2026).

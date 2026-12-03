@@ -21,11 +21,10 @@ export function writeLog(file, log) {
 // Text and dates the agent rewrites do not make an entry new; amounts, accounts and codes do (critic, 3 Dec 2026).
 const hashOf = (journal, date, lines) => crypto.createHash("sha256").update(JSON.stringify({ journal, date, lines: lines.map(({ Ds, BpNr, EnDa, ...rest }) => rest) })).digest("hex").slice(0, 16)
 
-const voucherOf = (id, version) => {
-  const v = version > 1 ? `${id}~${version}` : id
-  if (`R${v}`.length > LIMITS.BpNr) throw new Error(`entry ${id} is too long for an AFAS voucher number (BpNr, ${LIMITS.BpNr} characters) once versioned`)
-  return v
-}
+const voucherOf = (id, version) => (version > 1 ? `${id}~${version}` : id)
+
+/** A voucher number the engine makes: its own ids, versioned or reversed; AFAS lines with one are ours, log or no log (second critic, 3 Dec 2026). */
+export const looksOurs = (voucher) => /^R?(bk_[0-9a-f]{16}|bank_[0-9a-f]{16}|d\d{6}-[0-9a-f]{16}|btw-\d{4}-Q[1-4]|opening)(~\d+)?$/.test(String(voucher ?? ""))
 
 const nextMonth = (ym) => {
   const [y, m] = ym.split("-").map(Number)
@@ -45,18 +44,18 @@ function item(kind, { id, journal, date, lines, voucher, version, hash }, afas) 
 const reversalOf = (id, p, afas) => item("reversal", { id, journal: p.journal, date: p.date, voucher: `R${p.voucher}`, version: p.version, lines: p.lines.map((f) => ({ ...f, Ds: `Correctie: ${f.Ds}`.slice(0, LIMITS.Ds), AmDe: f.AmCr, AmCr: f.AmDe })) }, afas)
 
 /** What to send so AFAS holds the ledger through month `to`; an untyped month waits, as AFAS's return comes from VAT codes (spec 3 Dec 2026). */
-export function planPostings(j, afas, log, { to, from = "" }) {
+export function planPostings(j, afas, log, { to }) {
   requireUnit(afas)
   if (log.unit !== null && log.unit !== afas.unit) throw new Error(`the posting log is for AFAS administration ${log.unit}, entity.json says ${afas.unit}. A new administration needs its own log: move afas/posted.json away first.`)
   const end = `${to}-31`
-  const problems = new Set()
   const items = []
   const wanted = new Set()
   let unchanged = 0
   for (const x of postable(j.entries, afas)) {
-    if (x.date > end || x.date < from) continue
+    if (x.date > end) continue
     wanted.add(x.id)
-    const lines = entryLines(x, afas, problems)
+    const own = new Set()
+    const lines = entryLines(x, afas, own)
     const hash = hashOf(x.journal, x.date, lines)
     const p = log.entries[x.id]
     if (p && p.hash === hash) {
@@ -66,16 +65,21 @@ export function planPostings(j, afas, log, { to, from = "" }) {
     if (p) items.push(reversalOf(x.id, p, afas))
     // A version number is never reused: AFAS keeps every voucher it booked, reversed or not.
     const version = (log.versions?.[x.id] ?? 0) + 1
-    items.push(item("new", { id: x.id, journal: x.journal, date: x.date, lines, version, voucher: voucherOf(x.id, version), hash }, afas))
+    const voucher = voucherOf(x.id, version)
+    if (`R${voucher}`.length > LIMITS.BpNr) own.add(`entry ${x.id} is too long for an AFAS voucher number (BpNr, ${LIMITS.BpNr} characters) with its version and reversal mark`)
+    items.push({ ...item("new", { id: x.id, journal: x.journal, date: x.date, lines, version, voucher, hash }, afas), problems: [...own] })
   }
-  for (const [id, p] of Object.entries(log.entries)) if (!wanted.has(id) && p.date <= end && p.date >= from) items.push({ ...reversalOf(id, p, afas), gone: true })
+  for (const [id, p] of Object.entries(log.entries)) if (!wanted.has(id) && p.date <= end) items.push({ ...reversalOf(id, p, afas), gone: true })
   // A month's reversals go first, then its new versions.
   items.sort((a, b) => a.on.slice(0, 7).localeCompare(b.on.slice(0, 7)) || (a.kind === "reversal" ? 0 : 1) - (b.kind === "reversal" ? 0 : 1) || a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
   const untyped = new Set(j.flags.filter((f) => f.key.startsWith("type:")).map((f) => f.key.slice(5)))
   const firstBlocked = items.filter((i) => i.kind === "new" && untyped.has(i.id)).map((i) => i.on.slice(0, 7)).sort()[0]
   const waiting = firstBlocked ? items.filter((i) => i.on.slice(0, 7) >= firstBlocked) : []
+  // Only what goes can block the send: a waiting entry's missing code is its own month's problem (second critic, 3 Dec 2026).
+  const going = items.filter((i) => !waiting.includes(i))
+  const problems = new Set(going.flatMap((i) => i.problems || []))
   return {
-    items: items.filter((i) => !waiting.includes(i)),
+    items: going,
     unchanged,
     waiting: firstBlocked ? { from: firstBlocked, count: waiting.length, untyped: j.flags.filter((f) => f.key.startsWith("type:") && waiting.some((w) => w.id === f.key.slice(5))).map((f) => f.text) } : null,
     problems: [...problems].sort(),
@@ -109,8 +113,9 @@ export function settlePending(log, held, now = () => new Date().toISOString()) {
 export async function sendPlan(plan, { client, file, log, unit, held, now = () => new Date().toISOString() }) {
   if (plan.problems.length) throw new Error(`nothing sent: ${plan.problems.join("; ")}`)
   if (log.pending) throw new Error(`the call for voucher ${log.pending.voucher} has no answer yet: settle it against AFAS first (fm afas post --send does)`)
-  const known = plan.items.filter((i) => held.has(i.voucher))
-  if (known.length) throw new Error(`nothing sent: AFAS already holds voucher(s) ${known.map((i) => i.voucher).slice(0, 5).join(", ")} that the log does not. The log afas/posted.json is missing or old: restore it from git, then run again.`)
+  const logged = new Set([...Object.values(log.entries).map((p) => p.voucher), ...log.history.map((h) => h.voucher)])
+  const strange = [...new Set([...plan.items.map((i) => i.voucher).filter((v) => held.has(v)), ...[...held].filter((v) => looksOurs(v) && !logged.has(v))])]
+  if (strange.length) throw new Error(`nothing sent: AFAS already holds voucher(s) ${strange.slice(0, 5).join(", ")} that the log does not. The log afas/posted.json is missing or old: restore it from git, then run again; fm afas check shows what AFAS holds.`)
   const sent = []
   log.unit = unit
   for (const it of plan.items) {
