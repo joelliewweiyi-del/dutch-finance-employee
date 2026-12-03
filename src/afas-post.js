@@ -62,19 +62,26 @@ export function planPostings(j, afas, log, { to }) {
       unchanged++
       continue
     }
-    if (p) items.push(reversalOf(x.id, p, afas))
+    const rev = p ? reversalOf(x.id, p, afas) : null
     // A version number is never reused: AFAS keeps every voucher it booked, reversed or not.
     const version = (log.versions?.[x.id] ?? 0) + 1
     const voucher = voucherOf(x.id, version)
     if (`R${voucher}`.length > LIMITS.BpNr) own.add(`entry ${x.id} is too long for an AFAS voucher number (BpNr, ${LIMITS.BpNr} characters) with its version and reversal mark`)
-    items.push({ ...item("new", { id: x.id, journal: x.journal, date: x.date, lines, version, voucher, hash }, afas), problems: [...own] })
+    const fresh = { ...item("new", { id: x.id, journal: x.journal, date: x.date, lines, version, voucher, hash }, afas), problems: [...own] }
+    // A reversal and its new version are one pair: sorted at the earlier month, reversal first, and they wait together (third critic, 3 Dec 2026).
+    const group = rev && rev.on < fresh.on ? rev.on.slice(0, 7) : fresh.on.slice(0, 7)
+    if (rev) items.push({ ...rev, group })
+    items.push({ ...fresh, group })
   }
-  for (const [id, p] of Object.entries(log.entries)) if (!wanted.has(id) && p.date <= end) items.push({ ...reversalOf(id, p, afas), gone: true })
+  for (const [id, p] of Object.entries(log.entries)) if (!wanted.has(id) && p.date <= end) {
+    const rev = reversalOf(id, p, afas)
+    items.push({ ...rev, gone: true, group: rev.on.slice(0, 7) })
+  }
   // A month's reversals go first, then its new versions.
-  items.sort((a, b) => a.on.slice(0, 7).localeCompare(b.on.slice(0, 7)) || (a.kind === "reversal" ? 0 : 1) - (b.kind === "reversal" ? 0 : 1) || a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
+  items.sort((a, b) => a.group.localeCompare(b.group) || (a.kind === "reversal" ? 0 : 1) - (b.kind === "reversal" ? 0 : 1) || a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
   const untyped = new Set(j.flags.filter((f) => f.key.startsWith("type:")).map((f) => f.key.slice(5)))
-  const firstBlocked = items.filter((i) => i.kind === "new" && untyped.has(i.id)).map((i) => i.on.slice(0, 7)).sort()[0]
-  const waiting = firstBlocked ? items.filter((i) => i.on.slice(0, 7) >= firstBlocked) : []
+  const firstBlocked = items.filter((i) => i.kind === "new" && untyped.has(i.id)).map((i) => i.group).sort()[0]
+  const waiting = firstBlocked ? items.filter((i) => i.group >= firstBlocked) : []
   // Only what goes can block the send: a waiting entry's missing code is its own month's problem (second critic, 3 Dec 2026).
   const going = items.filter((i) => !waiting.includes(i))
   const problems = new Set(going.flatMap((i) => i.problems || []))
@@ -95,7 +102,7 @@ export async function vouchersInAfas(client, unit) {
 function apply(log, it, afasEntry, at) {
   if (it.kind === "new") log.versions = { ...(log.versions || {}), [it.id]: it.version }
   if (it.kind === "new") log.entries[it.id] = { version: it.version, voucher: it.voucher, hash: it.hash, journal: it.journal, date: it.date, on: it.on, lines: it.lines, afas_entry: afasEntry, posted_at: at }
-  else delete log.entries[it.id]
+  else if (log.entries[it.id]?.voucher === it.voucher.slice(1)) delete log.entries[it.id]
   log.history.push({ at, kind: it.kind, id: it.id, voucher: it.voucher, afas_entry: afasEntry })
 }
 

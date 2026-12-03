@@ -245,3 +245,28 @@ test("a gateway's 502, 503 or 504, or a 500 without AFAS's own error, may follow
   for (const [status, body, refused] of [[504, undefined, false], [502, undefined, false], [503, {}, false], [500, undefined, false], [500, { externalMessage: "Boekjaar is afgesloten", profitLogReference: "x" }, true], [400, {}, true], [401, {}, true]])
     await assert.rejects(answer(status, body).post("FiEntries", {}), (err) => err.refused === refused, `${status}`)
 })
+
+test("an entry moved to an earlier month, or one whose reversal waits, is never left twice in AFAS", async () => {
+  const file = tmpLog()
+  const afas = fakeAfas()
+  const aug = entity([bk({ id: "b1" })])
+  await postThrough(aug, "2026-08", AFAS, file, afas)
+  const jul = entity([bk({ id: "b1", date: "2026-07-20" })])
+  const moved = await postThrough(jul, "2026-08", AFAS, file, afas)
+  assert.deepEqual(moved.plan.items.map((i) => `${i.kind} ${i.voucher} ${i.on}`), ["reversal Rb1 2026-08-10", "new b1~2 2026-07-20"])
+  const third = await postThrough(jul, "2026-08", AFAS, file, afas)
+  assert.deepEqual(third.plan.items, [], "nothing left to send")
+  assert.deepEqual(afasNet(afas.booked), ledgerNet(jul, "2026-08-28"))
+
+  // The same move while August waits on an untyped booking: the pair travels together, so the August reversal is not left behind.
+  const file2 = tmpLog()
+  const afas2 = fakeAfas()
+  await postThrough(aug, "2026-08", AFAS, file2, afas2)
+  const blocked = entity([bk({ id: "b1", date: "2026-07-20" }), bk({ id: "b2", date: "2026-08-15", btw_type: "", counterparty: "Railway" })])
+  const partial = await postThrough(blocked, "2026-08", AFAS, file2, afas2)
+  assert.deepEqual(partial.plan.items.map((i) => i.voucher), ["Rb1", "b1~2"])
+  assert.equal(partial.plan.waiting.from, "2026-08")
+  const typed = entity([bk({ id: "b1", date: "2026-07-20" }), bk({ id: "b2", date: "2026-08-15" })])
+  await postThrough(typed, "2026-08", AFAS, file2, afas2)
+  assert.deepEqual(afasNet(afas2.booked), ledgerNet(typed, "2026-08-28"))
+})
