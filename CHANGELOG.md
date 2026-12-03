@@ -4,6 +4,14 @@ All notable changes. Dates are when the version was cut.
 
 ## Unreleased
 
+- `fm afas post`: posts the ledger to AFAS entry by entry, dry run by default, with a log of what AFAS
+  accepted; a changed entry goes as a reversal plus the new version; a month with an untyped entry
+  waits. `fm afas check` compares AFAS with the log; `fm afas map` proposes the account mapping from
+  AFAS's chart export. See docs/ledger.md.
+- The ledger page checks two second sources: Qonto's own account balance (fetched by the daily run)
+  and the filed return (`fm filed … --5a --5b --5c`), naming the bookings changed since filing.
+- An opening balance in entity.json `ledger.opening`; the page names it while it is missing.
+
 - `fm journal`: the double-entry ledger (inkoop, verkoop, bank, memoriaal) with balance sheet,
   profit and loss and trial balance, checked against the return per quarter and the bank's own
   balance chain; `--afas` writes AFAS FiEntries payloads as files, checked against AFAS's schema, and

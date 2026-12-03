@@ -6,7 +6,12 @@ balance sheet, the profit and loss and the trial balance. With `--afas` it also 
 Profit FiEntries payload per journal per month. **Nothing is sent**: posting is a separate,
 approved step.
 
-The ledger is a draft for the accountant. The chart and the depreciation term are theirs to set.
+The ledger is a draft for the accountant. The chart, the depreciation term and the opening balance
+are theirs to set. The opening balance goes in entity.json; the page names it while it is missing:
+
+```json
+"ledger": { "opening": { "date": "2026-09-09", "lines": [ { "account": "1100", "amount": 1 }, { "account": "0500", "amount": -1 } ] } }
+```
 
 ## How each item is booked
 
@@ -22,6 +27,7 @@ The ledger is a draft for the accountant. The chart and the depreciation term ar
 | A claim payout | bank | 1700 | bank |
 | A payment to the Belastingdienst | bank | 1550 Btw-afdracht | bank; a payment that fits no quarter's BTW within a euro is named |
 | A transfer between own accounts | bank | the receiving account | the paying account, posted once |
+| The opening balance | memoriaal | as entered in entity.json `ledger.opening` | as entered; it must balance |
 | A bank line with no document | bank | 1900 Vraagposten | bank, until the document is booked |
 
 The cost account comes from the counterparty's category in `rules.csv` (`software` 4000, `compute`
@@ -44,8 +50,10 @@ accounts and categories in `entity.json`:
 | Check | Against | Test |
 |---|---|---|
 | Every entry balances | its own lines; a run stops if one does not | [test/ledger.test.js](../test/ledger.test.js) |
-| BTW per ended quarter | `computeReturn` 5a and 5b on the same bookings, to the cent. This is consistency, not a second source: the filed figures are not compared yet | "the BTW accounts of each quarter equal the return's 5a and 5b" |
-| The bank feed is complete | the bank's own balances, followed line by line (backing up on a repeated balance); a gap means a missing or doubled line. The closing balance itself is not yet compared with Qonto's account balance | "the bank chain" |
+| BTW per ended quarter | `computeReturn` 5a and 5b on the same bookings, to the cent. Consistency, not a second source | "the BTW accounts of each quarter equal the return's 5a and 5b" |
+| The filed return | the 5a, 5b and 5c filed (whole euros, `fm filed … --5a N --5b N --5c N`, kept in `filed_figures`). A difference names the bookings added, removed or changed since filing, from the snapshot `fm filed` keeps in `returns/<quarter>-filed-bookings.json` | [test/ledger-sources.test.js](../test/ledger-sources.test.js) |
+| The bank feed is complete | the bank's own balances, followed line by line (backing up on a repeated balance); a gap means a missing or doubled line | "the bank chain" |
+| The bank balance | Qonto's own account balance, fetched with the transactions by the daily run (`balances` in entity.json, with its moment); the ledger's bank account at that day | "Qonto's own account balance" |
 
 ## The AFAS payload
 
@@ -70,3 +78,34 @@ Field names and limits are AFAS's own: OpenAPI spec "Mutaties" 9.9.12, `POST /co
 
 Not built yet: creditor and debtor numbers (`VaAs` 2 and 3), so payables post to a general-ledger
 account; map 1600 to one that accepts postings when AFAS blocks the collective account.
+
+## Posting to AFAS
+
+`fm afas post <company> --to YYYY-MM [--send]` posts the ledger through that month. Without `--send`
+it writes the payloads to `afas/outbox/` and sends nothing. With `--send` it needs `FM_AFAS_ENV` (the
+environment number) and `FM_AFAS_TOKEN` (an app connector token for this administration only), from
+the secret store.
+
+- One entry per call: AFAS answers one entry number (`EnNo`) per call, and the log keeps it.
+- `afas/posted.json` is the log: per entry the lines AFAS accepted and a hash. It is written after
+  each accepted call, so a refusal half way leaves a log that holds exactly what AFAS holds; the next
+  run goes on from there.
+- The ledger is rebuilt from the books every run. An entry whose lines changed (a bank line that
+  leaves 1900 Vraagposten once its invoice is booked) goes as a reversal (`BpNr` "R" + id, debit and
+  credit swapped, "Correctie: " before the text) and then the new version. An entry that left the
+  ledger is reversed. A reversal is dated in the period of what it reverses; AFAS refuses a closed
+  period, and the run stops with AFAS's message.
+- A month with an entry that has no BTW type waits, with every month after it: AFAS makes its BTW
+  return from the VAT codes. A missing VAT code sends nothing at all.
+- The opening balance, depreciation and the BTW settlement go along only with `"opening": true`,
+  `"depreciation": true` and `"btw_settlement": true` in `ledger.afas`.
+
+`fm afas check <company>` reads `Profit_Transactions_Allocated` for the administration and compares
+AFAS's lines that carry the log's voucher numbers with the log, per period and account. Lines booked
+by anyone else are listed per journal, period and account. That the read connector's `VoucherNo` is
+the `BpNr` sent is to be confirmed on the first test posting; the check says so when no line matches.
+
+`fm afas map <company> <chart.csv>` reads AFAS's chart export (number and name, CSV) and proposes an
+AFAS account for each account the ledger uses: by equal name, else by one keyword hit. Several or no
+candidates stay open, and a number alone is never taken. The proposal goes to
+`afas/mapping-proposal.json`; a person copies `accounts` into `ledger.afas.accounts`.
