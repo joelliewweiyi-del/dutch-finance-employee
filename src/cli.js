@@ -13,7 +13,7 @@ import { watch, quarterOf, previousQuarter, bankCoveredUntil } from "./watch.js"
 import { renderDashboard } from "./dashboard.js"
 import { runModules } from "./modules/index.js"
 import { buildJournal, renderLedger } from "./ledger.js"
-import { toFiEntries } from "./afas.js"
+import { toFiEntries, postable } from "./afas.js"
 
 const HELP = `fm — Dutch BTW bookkeeping from bank statements and invoices
 
@@ -29,6 +29,10 @@ const HELP = `fm — Dutch BTW bookkeeping from bank statements and invoices
   fm run <dir> [--today YYYY-MM-DD]   import the inbox, classify, match, write reports, watch
   fm approve <dir> "<match>"...  approve the rules with this match text (you checked them)
   fm filed <dir> 2026-Q3 --date YYYY-MM-DD   record that a return is filed
+  fm afas post <dir> --to YYYY-MM [--send]   plan (and with --send post) the ledger to AFAS through that month;
+                                 a changed entry goes as a reversal plus the new version; log in afas/posted.json
+  fm afas check <dir>            AFAS's lines against what the log says was posted, per period and account
+  fm afas map <dir> <chart.csv>  propose the AFAS account for each ledger account, from AFAS's chart export
   fm dismiss <dir> <key>...      silence a message you checked (the key is in the run output)
   fm dashboard <dir>... --out books.html [--today YYYY-MM-DD]   one page for all companies
 
@@ -222,11 +226,83 @@ ${installSchedule(books).text}`)
   throw new Error(`unknown agent command ${sub}: use init, run, review or schedule`)
 }
 
+const monthEnd = (ym) => {
+  if (!/^\d{4}-\d{2}$/.test(ym || "")) throw new Error("--to YYYY-MM is required: the last month to post, e.g. --to 2026-10")
+  const d = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0))
+  return d.toISOString().slice(0, 10)
+}
+
+async function afasCommand(sub, dir, file, opt) {
+  if (!dir) throw new Error("give the entity folder")
+  const eur = (n) => n.toFixed(2)
+  if (sub === "post") {
+    const { planPostings, sendPlan, readLog, logPath } = await import("./afas-post.js")
+    const end = monthEnd(opt.to)
+    const { e } = refresh(dir)
+    const afas = e.config.ledger?.afas || {}
+    const j = buildJournal(e, { to: end })
+    const log = readLog(logPath(e))
+    const plan = planPostings(j, afas, log, { to: opt.to, from: afas.from || "" })
+    if (plan.problems.length) throw new Error(`nothing can be sent: ${plan.problems.join("; ")}. Add the codes to entity.json "ledger.afas", then run again.`)
+    const out = path.join(e.p.dir, "afas", "outbox")
+    fs.rmSync(out, { recursive: true, force: true })
+    fs.mkdirSync(out, { recursive: true })
+    plan.items.forEach((i, n) => fs.writeFileSync(path.join(out, `${String(n + 1).padStart(4, "0")}-${i.kind}-${i.id.replace(/[^\w.-]/g, "_")}.json`), JSON.stringify(i.body, null, 2) + "\n"))
+    const count = (k) => plan.items.filter((i) => i.kind === k).length
+    console.log(`${e.config.name}: through ${opt.to}: ${count("new")} to post, ${count("reversal")} reversal(s), ${plan.unchanged} already in AFAS. Payloads in ${out}`)
+    for (const i of plan.items) console.log(`  ${i.kind === "new" ? "+" : "-"} ${i.date} ${i.journal} ${i.id}${i.gone ? " (left the ledger)" : ""} ${eur(i.lines.reduce((s, l) => s + l.AmDe, 0))}`)
+    if (plan.waiting) console.log(`waiting: ${plan.waiting.count} item(s) from ${plan.waiting.from} on, because these have no BTW type:\n${plan.waiting.untyped.map((t) => `  ${t}`).join("\n")}`)
+    if (!opt.send) return console.log("Nothing sent. Run again with --send to post.")
+    const { afasClient } = await import("./afas-client.js")
+    const r = await sendPlan(plan, { client: afasClient(), file: logPath(e), log, unit: afas.unit })
+    console.log(`sent ${r.sent.length} of ${plan.items.length}; the log is ${logPath(e)}`)
+    if (r.failed) {
+      process.exitCode = 1
+      console.log(`stopped at ${r.failed.item.kind} ${r.failed.item.id}: ${r.failed.error}. What was sent before it is in the log; run again after the fix and it goes on from there.`)
+    }
+    return
+  }
+  if (sub === "check") {
+    const { readLog, logPath } = await import("./afas-post.js")
+    const { compareWithAfas } = await import("./afas-check.js")
+    const { afasClient } = await import("./afas-client.js")
+    const { requireUnit } = await import("./afas.js")
+    const e = loadEntity(dir)
+    const afas = e.config.ledger?.afas || {}
+    requireUnit(afas)
+    const rows = await afasClient().rows("Profit_Transactions_Allocated", { UnitId: afas.unit })
+    const r = compareWithAfas(readLog(logPath(e)), rows)
+    console.log(`${e.config.name}: ${rows.length} AFAS line(s), ${r.matched} from the agent; ${r.differences.length} difference(s)`)
+    for (const d of r.differences) console.log(`  ${d.key}: posted ${eur(d.posted / 100)}, AFAS ${eur(d.afas / 100)}`)
+    if (r.outside.length) console.log(`booked in AFAS outside the agent:\n${r.outside.map((o) => `  ${o.key}: ${eur(o.cents / 100)}`).join("\n")}`)
+    if (r.note) console.log(r.note)
+    if (r.differences.length || r.note) process.exitCode = 1
+    return
+  }
+  if (sub === "map") {
+    const { parseChart, proposeMapping } = await import("./afas-map.js")
+    if (!file) throw new Error("give the chart export: fm afas map <dir> <chart.csv>")
+    const rows = parseChart(fs.readFileSync(file, "utf8"))
+    const { e } = refresh(dir)
+    const j = buildJournal(e, { to: today(opt) })
+    const used = [...new Set(postable(j.entries, e.config.ledger?.afas || {}).flatMap((x) => x.lines.map((l) => l.account)))].sort()
+    const proposal = proposeMapping(used, j.chart, rows)
+    const target = path.join(e.p.dir, "afas", "mapping-proposal.json")
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    const accounts = Object.fromEntries(proposal.filter((p) => p.afas).map((p) => [p.account, p.afas]))
+    fs.writeFileSync(target, JSON.stringify({ accounts, open: proposal.filter((p) => !p.afas).map((p) => p.account), detail: proposal }, null, 1) + "\n")
+    for (const p of proposal) console.log(`${p.account} ${p.name} -> ${p.afas ? `${p.afas} ${p.afasName} (${p.how})` : p.how}${p.sameNumber && p.afas !== p.account ? `; AFAS's ${p.account} is "${p.sameNumber}"` : ""}`)
+    return console.log(`Proposal in ${target}. Check it, then copy "accounts" into entity.json "ledger.afas.accounts". Nothing in entity.json changed.`)
+  }
+  throw new Error(`unknown afas command ${sub}: use post, check or map`)
+}
+
 export async function main(argv) {
   const { pos, opt } = args(argv)
   const [cmd, dir, ...rest] = pos
   if (!cmd || cmd === "help" || opt.help) return console.log(HELP)
   if (cmd === "agent") return agent(dir, rest[0], opt)
+  if (cmd === "afas") return afasCommand(dir, rest[0], rest[1], opt)
   if (!dir) throw new Error("give the entity folder")
 
   switch (cmd) {
