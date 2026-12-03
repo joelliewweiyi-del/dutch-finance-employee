@@ -1,10 +1,9 @@
 # The ledger and the AFAS export
 
-`fm journal <company> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--afas <folder>]` turns the books into a
+`fm journal <company> [--from YYYY-MM-DD] [--to YYYY-MM-DD]` turns the books into a
 double-entry ledger and writes `reports/grootboek-<to>.md`: the checks, what is not right yet, the
-balance sheet, the profit and loss and the trial balance. With `--afas` it also writes one AFAS
-Profit FiEntries payload per journal per month. **Nothing is sent**: posting is a separate,
-approved step.
+balance sheet, the profit and loss and the trial balance. Posting to AFAS is `fm afas post`, the one
+path that keeps a log (below).
 
 The ledger is a draft for the accountant. The chart, the depreciation term and the opening balance
 are theirs to set. The opening balance goes in entity.json; the page names it while it is missing:
@@ -61,18 +60,13 @@ Field names and limits are AFAS's own: OpenAPI spec "Mutaties" 9.9.12, `POST /co
 (github.com/AFASSoftware/OASContent, `OpenApiSpecs/profit/en/Mutaties.json`).
 
 - Header `FiEntryPar.Element.Fields`: `Year`, `Peri` (the month), `UnId` (administration number,
-  required in `ledger.afas.unit`), `JoCo` (journal code).
-- Lines `Objects.FiEntries.Element[].Fields`: `EnNo` (the entry's number within the payload, required by the
-  schema), `VaAs` "1" (general ledger), `AcNr`, `EnDa`, `BpDa`,
-  `BpNr` (the booking or bank line id, at most 32), `InId` (only when the invoice number fits 12
-  characters; otherwise it goes in `Ds`), `Ds` (at most 255), `AmDe` and `AmCr` (numbers), and `VaId`
-  (the VAT code) on the cost and BTW lines, as in AFAS's own purchase examples.
-- `--afas` writes nothing while a BTW type has no `VaId` in `ledger.afas.vat`: AFAS makes its own BTW
-  return from those codes. A test checks every field against the schema, vendored in
+  required in `ledger.afas.unit`), `JoCo` (journal code, `ledger.afas.journals`).
+- Lines `Objects.FiEntries.Element[].Fields`: `EnNo` 1, `VaAs` "1" (general ledger), `AcNr`, `EnDa`
+  (the day AFAS books on), `BpDa` (the document's date), `BpNr` (the voucher number, below), `InId`
+  (only when the invoice number fits 12 characters; otherwise it goes in `Ds`), `Ds` (at most 255),
+  `AmDe` and `AmCr` (numbers), and `VaId` (the VAT code) on the cost and BTW lines, as in AFAS's own
+  purchase examples. A test checks every field against the schema, vendored in
   `test/fixtures/afas-fientries-fields.json`.
-- The depreciation entries go along only with `"depreciation": true`; AFAS's own fixed-asset module may
-  write the assets off instead. The quarter's BTW settlement goes along only with
-  `"btw_settlement": true`: AFAS settles BTW itself from the VAT codes.
 - `Peri` is the month: right for an administration with twelve periods. A first financial year that
   runs longer than a calendar year needs its own setting; not built.
 
@@ -82,28 +76,37 @@ account; map 1600 to one that accepts postings when AFAS blocks the collective a
 ## Posting to AFAS
 
 `fm afas post <company> --to YYYY-MM [--send]` posts the ledger through that month. Without `--send`
-it writes the payloads to `afas/outbox/` and sends nothing. With `--send` it needs `FM_AFAS_ENV` (the
-environment number) and `FM_AFAS_TOKEN` (an app connector token for this administration only), from
-the secret store.
+it shows the plan and what blocks it, writes `afas/preview.json` (a preview, never to import by
+hand), and sends nothing. With `--send` it needs `FM_AFAS_ENV` (the environment number) and
+`FM_AFAS_TOKEN` (an app connector token for this administration only, with `FiEntries` and
+`Profit_Transactions_Allocated`), from the secret store.
 
 - One entry per call: AFAS answers one entry number (`EnNo`) per call, and the log keeps it.
-- `afas/posted.json` is the log: per entry the lines AFAS accepted and a hash. It is written after
-  each accepted call, so a refusal half way leaves a log that holds exactly what AFAS holds; the next
-  run goes on from there.
-- The ledger is rebuilt from the books every run. An entry whose lines changed (a bank line that
-  leaves 1900 Vraagposten once its invoice is booked) goes as a reversal (`BpNr` "R" + id, debit and
-  credit swapped, "Correctie: " before the text) and then the new version. An entry that left the
-  ledger is reversed. A reversal is dated in the period of what it reverses; AFAS refuses a closed
-  period, and the run stops with AFAS's message.
+- `afas/posted.json` is the log: per entry its version, voucher, lines and a hash. Keep it in git with
+  the books. Before each call the entry is marked pending; after AFAS's answer it is logged. A call
+  whose answer was lost (a timeout after AFAS booked) stays pending, and the next `--send` first looks
+  its voucher up in AFAS: there, it is logged; not there, it is planned again. Never posted twice.
+- Before any call, `--send` reads the vouchers AFAS holds. One that the log does not know stops the
+  send: the log is missing or old, and is to be restored from git.
+- Voucher numbers (`BpNr`): the entry id, then `id~2`, `id~3` for later versions; a reversal is `R`
+  plus the voucher it reverses. A version number is never reused.
+- The ledger is rebuilt from the books every run. An entry whose amounts, accounts, codes or date
+  changed goes as a reversal (debit and credit swapped, "Correctie: " before the text) and then the
+  new version; a new text alone does not. An entry that left the ledger is reversed.
+- `ledger.afas.closed_through` ("YYYY-MM"): the last period AFAS has closed. An entry dated in a closed
+  period is booked on the first day after it (`EnDa`), keeping its own `BpDa`.
 - A month with an entry that has no BTW type waits, with every month after it: AFAS makes its BTW
   return from the VAT codes. A missing VAT code sends nothing at all.
 - The opening balance, depreciation and the BTW settlement go along only with `"opening": true`,
   `"depreciation": true` and `"btw_settlement": true` in `ledger.afas`.
 
-`fm afas check <company>` reads `Profit_Transactions_Allocated` for the administration and compares
-AFAS's lines that carry the log's voucher numbers with the log, per period and account. Lines booked
-by anyone else are listed per journal, period and account. That the read connector's `VoucherNo` is
-the `BpNr` sent is to be confirmed on the first test posting; the check says so when no line matches.
+`fm afas check <company> --to YYYY-MM` reads `Profit_Transactions_Allocated` for the administration and
+compares, per account through that month, AFAS's lines whose voucher is a ledger entry with the ledger
+itself: AFAS's own count, not the log. A difference is either not posted yet or something else in
+AFAS. Lines booked by anyone else are listed per journal and account. That the read connector's
+`VoucherNo` is the `BpNr` sent is to be confirmed on the first test posting; the check says so when no
+line matches. Not compared yet: AFAS's `VatAmt` per `VatCode` against the return, until a test
+posting shows how AFAS signs it.
 
 `fm afas map <company> <chart.csv>` reads AFAS's chart export (number and name, CSV) and proposes an
 AFAS account for each account the ledger uses: by equal name, else by one keyword hit. Several or no

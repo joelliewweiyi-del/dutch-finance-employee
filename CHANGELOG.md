@@ -5,9 +5,11 @@ All notable changes. Dates are when the version was cut.
 ## Unreleased
 
 - `fm afas post`: posts the ledger to AFAS entry by entry, dry run by default, with a log of what AFAS
-  accepted; a changed entry goes as a reversal plus the new version; a month with an untyped entry
-  waits. `fm afas check` compares AFAS with the log; `fm afas map` proposes the account mapping from
-  AFAS's chart export. See docs/ledger.md.
+  accepted; a changed entry goes as a reversal plus the new version; a lost answer is settled from
+  AFAS, never posted twice; a month with an untyped entry waits. `fm afas check` compares AFAS with
+  the ledger per account; `fm afas map` proposes the account mapping from AFAS's chart export. See
+  docs/ledger.md.
+- `fm journal --afas` is removed: `fm afas post` is the one path to AFAS, and it keeps the log.
 - The ledger page checks two second sources: Qonto's own account balance (fetched by the daily run)
   and the filed return (`fm filed … --5a --5b --5c`), naming the bookings changed since filing.
 - An opening balance in entity.json `ledger.opening`; the page names it while it is missing.
