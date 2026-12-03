@@ -12,7 +12,7 @@ import { renderReport } from "./report.js"
 import { watch, quarterOf, previousQuarter, bankCoveredUntil } from "./watch.js"
 import { renderDashboard } from "./dashboard.js"
 import { runModules } from "./modules/index.js"
-import { buildJournal, renderLedger } from "./ledger.js"
+import { buildJournal, renderLedger, filedSnapshot } from "./ledger.js"
 import { toFiEntries, postable } from "./afas.js"
 
 const HELP = `fm — Dutch BTW bookkeeping from bank statements and invoices
@@ -28,7 +28,8 @@ const HELP = `fm — Dutch BTW bookkeeping from bank statements and invoices
                                  checks; with --afas also the AFAS FiEntries payloads as files (nothing is sent)
   fm run <dir> [--today YYYY-MM-DD]   import the inbox, classify, match, write reports, watch
   fm approve <dir> "<match>"...  approve the rules with this match text (you checked them)
-  fm filed <dir> 2026-Q3 --date YYYY-MM-DD   record that a return is filed
+  fm filed <dir> 2026-Q3 --date YYYY-MM-DD [--5a N --5b N --5c N]   record that a return is filed, with its
+                                 figures in whole euros; its bookings are kept to name what changes later
   fm afas post <dir> --to YYYY-MM [--send]   plan (and with --send post) the ledger to AFAS through that month;
                                  a changed entry goes as a reversal plus the new version; log in afas/posted.json
   fm afas check <dir>            AFAS's lines against what the log says was posted, per period and account
@@ -83,6 +84,10 @@ function importInto(e, file) {
     // Remember how far this account's data reaches, so a quiet end of month does not look incomplete.
     if (r.coverage && !(e.config.coverage?.[r.coverage.account] >= r.coverage.until)) {
       e.config.coverage = { ...(e.config.coverage || {}), [r.coverage.account]: r.coverage.until }
+      fs.writeFileSync(e.p.config, JSON.stringify(e.config, null, 2) + "\n")
+    }
+    if (r.balance && !(e.config.balances?.[r.balance.account]?.at >= r.balance.at)) {
+      e.config.balances = { ...(e.config.balances || {}), [r.balance.account]: { cents: r.balance.cents, at: r.balance.at } }
       fs.writeFileSync(e.p.config, JSON.stringify(e.config, null, 2) + "\n")
     }
     return { file, format: r.format, ...added }
@@ -381,8 +386,14 @@ export async function main(argv) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(opt.date || "")) throw new Error("--date YYYY-MM-DD is required: the day the return was filed")
       const e = loadEntity(dir)
       e.config.filed = { ...(e.config.filed || {}), [quarter]: opt.date }
+      const figures = Object.fromEntries(["5a", "5b", "5c"].filter((k) => opt[k] !== undefined).map((k) => [k, Number(opt[k])]))
+      if (Object.values(figures).some((n) => !Number.isInteger(n))) throw new Error("--5a, --5b and --5c are whole euros as on the form, e.g. --5a 1671")
+      if (Object.keys(figures).length) e.config.filed_figures = { ...(e.config.filed_figures || {}), [quarter]: figures }
       fs.writeFileSync(e.p.config, JSON.stringify(e.config, null, 2) + "\n")
-      return console.log(`${e.config.name}: ${quarter} filed on ${opt.date}`)
+      const snap = path.join(e.p.dir, "returns", `${quarter}-filed-bookings.json`)
+      fs.mkdirSync(path.dirname(snap), { recursive: true })
+      fs.writeFileSync(snap, JSON.stringify({ quarter, filed: opt.date, bookings: filedSnapshot(e.bookings, quarterRange(quarter)) }, null, 1) + "\n")
+      return console.log(`${e.config.name}: ${quarter} filed on ${opt.date}${Object.keys(figures).length ? ` (${Object.entries(figures).map(([k, v]) => `${k} ${v}`).join(", ")})` : ""}; its bookings kept in ${path.relative(e.p.dir, snap)}`)
     }
     case "dashboard": {
       if (!opt.out) throw new Error("--out is required, e.g. --out books.html")

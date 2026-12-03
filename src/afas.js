@@ -3,9 +3,10 @@ export const LIMITS = { BpNr: 32, InId: 12, Ds: 255, AcNr: 16, VaId: 3 }
 const JOURNALS = { inkoop: "10", verkoop: "20", bank: "50", memoriaal: "90" }
 const amount = (cents) => Math.round(cents) / 100
 
-/** The entries that go to AFAS: AFAS writes off assets and settles BTW itself, so those go along only when asked. */
+/** The entries that go to AFAS: AFAS writes off assets and settles BTW itself, and the accountant books the opening balance, so those go along only when asked. */
 export function postable(entries, afas = {}) {
-  return entries.filter((x) => (x.kind !== "depreciation" || afas.depreciation === true) && (x.kind !== "btw" || afas.btw_settlement === true))
+  const asked = { depreciation: afas.depreciation, btw: afas.btw_settlement, opening: afas.opening }
+  return entries.filter((x) => !x.kind || asked[x.kind] === true)
 }
 
 export function requireUnit(afas = {}) {

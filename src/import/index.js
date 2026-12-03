@@ -50,7 +50,8 @@ export function importFile(file) {
   if (looksLikeQontoJson(text)) {
     const d = JSON.parse(text)
     const coverage = d.covered_until && d.iban ? { account: d.iban, until: d.covered_until } : null
-    return { kind: "bank", format: "qonto", records: parseQontoTransactions(d), coverage }
+    const balance = d.balance && d.iban ? { account: d.iban, ...d.balance } : null
+    return { kind: "bank", format: "qonto", records: parseQontoTransactions(d), coverage, balance }
   }
   if (looksLikeIngPdfText(text)) return { kind: "bank", format: "ing-pdf", records: parseIngPdfText(text), coverage: ingPdfCoverage(text) }
   throw new Error(`unknown file format: ${file}`)

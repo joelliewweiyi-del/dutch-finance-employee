@@ -67,6 +67,14 @@ export async function fetchQontoRaw({ login, secretKey, iban, from, to, fetchImp
   return all
 }
 
+/** The account's own balance from Qonto, a count that does not see the transactions (Rule 18.2, 3 Dec 2026). Null when Qonto does not give it. */
+export async function fetchQontoBalance({ login, secretKey, iban, fetchImpl = fetch, now = () => new Date().toISOString() }) {
+  const res = await fetchImpl("https://thirdparty.qonto.com/v2/organization", { headers: { Authorization: `${login}:${secretKey}`, Accept: "application/json" } })
+  if (!res.ok) return null
+  const acc = ((await res.json()).organization?.bank_accounts || []).find((a) => a.iban === iban)
+  return Number.isInteger(acc?.balance_cents) ? { cents: acc.balance_cents, at: now() } : null
+}
+
 /** Fetch and map to bank lines. */
 export async function fetchQontoTransactions(opts) {
   return parseQontoTransactions({ transactions: await fetchQontoRaw(opts) }, { iban: opts.iban })

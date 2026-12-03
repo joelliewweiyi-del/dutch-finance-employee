@@ -2,6 +2,8 @@
 import { computeReturn, quarterRange, selfAssessed } from "./btw.js"
 import { claimOf } from "./modules/claims.js"
 import { findRule } from "./rules.js"
+import fs from "node:fs"
+import path from "node:path"
 import { formatEUR } from "./money.js"
 import { toForm } from "./form.js"
 
@@ -36,6 +38,9 @@ export const CHART = {
   "4999": { name: "Overige kosten", kind: "cost" },
   "7000": { name: "Inkopen", kind: "cost" },
   "8000": { name: "Omzet", kind: "revenue" },
+  "0500": { name: "Geplaatst kapitaal", kind: "equity" },
+  "0510": { name: "Agio", kind: "equity" },
+  "0590": { name: "Overige reserves", kind: "equity" },
 }
 
 /** rules.csv categories to accounts. An entity adds its own in entity.json "ledger.categories". */
@@ -170,6 +175,14 @@ export function buildJournal(e, { to }) {
   const open = e.bank.filter((l) => l.date <= to && !["matched", "aggregate", "ignored"].includes(l.match_status) && !TAX_OFFICE.test(l.counterparty || "") && !ibans.includes(l.counterparty_iban))
   if (open.length) flag("vraagposten", `${open.length} bank line(s) have no document: they wait on 1900 Vraagposten (${formatEUR(open.reduce((s, l) => s + l.amount_cents, 0))}) until their invoice or receipt is booked.`)
 
+  // The opening balance is the accountant's: entered in entity.json, never derived (spec 3 Dec 2026).
+  const opening = settings.opening
+  if (opening?.date && opening.date <= to) {
+    const lines = (opening.lines || []).map((l) => line(String(l.account), Math.round(Number(l.amount) * 100)))
+    if (lines.some((l) => !Number.isInteger(l.cents))) throw new Error('entity.json "ledger.opening.lines": each line needs an account and an amount in euros (debit positive, credit negative)')
+    entries.push({ id: "opening", date: opening.date, journal: "memoriaal", kind: "opening", source: "entity.json", description: opening.description || "Openingsbalans", invoice: "", lines })
+  } else if (!opening) flag("opening", `No opening balance: share capital and the balances before the books start are not in the ledger. The accountant gives them; enter them in entity.json "ledger.opening".`)
+
   // Fixed assets: straight line over 36 months, from the month of purchase, one entry per month that has ended by `to`.
   for (const { b, cost } of assets) {
     const per = Math.round(cost / DEPRECIATION_MONTHS)
@@ -256,7 +269,7 @@ export function statements({ entries, chart }, { from, to }) {
  * Two checks. The bank: its own balances, followed line by line, must cover every line (else a line
  * is missing or doubled); this proves the feed is complete, not the balance itself. The BTW: each
  * ended quarter's BTW accounts against computeReturn on the same bookings; consistency, not a
- * second source. The second sources (Qonto's balance, the filed figures) are still to come.
+ * second source. Two second sources: the bank's own account balance and the filed figures.
  */
 export function crossChecks(e, { entries }, { to }) {
   const out = []
@@ -273,14 +286,37 @@ export function crossChecks(e, { entries }, { to }) {
       continue
     }
     const chain = balanceChain(lines)
-    const ledger = net(String(1100 + i)) + (chain.opening ?? 0)
+    const inOpening = entries.some((x) => x.kind === "opening" && x.lines.some((l) => l.account === String(1100 + i)))
+    const ledger = net(String(1100 + i)) + (inOpening ? 0 : chain.opening ?? 0)
     out.push({
       check: label,
       ledger,
       source: chain.complete ? chain.closing : null,
       ok: chain.complete && ledger === chain.closing,
-      note: !chain.complete ? `the bank's balances do not chain line to line (${lines.length - chain.used} line(s) off the chain): a bank line is missing or doubled` : chain.opening ? `opening balance ${formatEUR(chain.opening)} is not in the ledger yet` : "",
+      note: !chain.complete ? `the bank's balances do not chain line to line (${lines.length - chain.used} line(s) off the chain): a bank line is missing or doubled` : chain.opening && !inOpening ? `opening balance ${formatEUR(chain.opening)} is not in the ledger yet` : "",
     })
+  }
+  for (const [iban, b] of Object.entries(e.config.balances || {})) {
+    const i = ibans.indexOf(iban)
+    const day = b.at.slice(0, 10)
+    if (i < 0 || day > to) continue
+    const lines = e.bank.filter((l) => l.account === iban && l.date <= day)
+    const inOpening = entries.some((x) => x.kind === "opening" && x.lines.some((l) => l.account === String(1100 + i)))
+    const opening = !inOpening && lines.every((l) => Number.isFinite(l.balance_after_cents)) ? (balanceChain(lines).opening ?? 0) : 0
+    const at = trialBalance(own, { to: day })
+    const ledger = (at[String(1100 + i)] ? at[String(1100 + i)].debit - at[String(1100 + i)].credit : 0) + opening
+    out.push({ check: `bank ${iban}: the bank's own account balance`, ledger, source: b.cents, ok: ledger === b.cents, note: `fetched ${b.at.slice(0, 16).replace("T", " ")}${ledger === b.cents ? "" : "; a line settled after that moment, or a missing line, explains a difference"}` })
+  }
+  for (const [q, f] of Object.entries(e.config.filed_figures || {})) {
+    const r = quarterRange(q)
+    if (r.to > to) continue
+    const form = toForm(computeReturn(e.bookings, r))
+    const changed = filedChanges(e, q, r)
+    for (const box of ["5a", "5b", "5c"]) {
+      if (!Number.isFinite(f[box])) continue
+      const ok = form[box] === f[box]
+      out.push({ check: `BTW ${q} ${box} against the filed return`, ledger: form[box] * 100, source: f[box] * 100, ok, note: `whole euros, filed ${e.config.filed?.[q] || "?"}${ok ? "" : `; the books changed since: ${changed}`}` })
+    }
   }
   const start = e.config.start || own[0]?.date || to
   for (let y = Number(start.slice(0, 4)); y <= Number(to.slice(0, 4)); y++)
@@ -295,6 +331,25 @@ export function crossChecks(e, { entries }, { to }) {
       out.push({ check: `BTW ${y}-Q${q} 5b`, ledger: n("1520"), source: ret["5b"], ok: n("1520") === ret["5b"], note })
     }
   return out
+}
+
+/** The quarter's bookings as filed: what `fm filed` stores, to name what changed since (spec 3 Dec 2026). */
+export function filedSnapshot(bookings, r) {
+  return bookings.filter((b) => b.date >= r.from && b.date <= r.to).map((b) => ({ id: b.id, date: b.date, counterparty: b.counterparty, direction: b.direction, btw_type: b.btw_type || "", vat_rate: b.vat_rate ?? null, total_cents: b.total_cents, vat_cents: b.vat_cents ?? 0, status: b.status || "" })).sort((a, b) => a.id.localeCompare(b.id))
+}
+
+function filedChanges(e, q, r) {
+  const file = path.join(e.p?.dir || "", "returns", `${q}-filed-bookings.json`)
+  if (!e.p || !fs.existsSync(file)) return `no snapshot of the filed bookings (returns/${q}-filed-bookings.json), so the bookings behind it are not named`
+  const then = new Map(JSON.parse(fs.readFileSync(file, "utf8")).bookings.map((b) => [b.id, b]))
+  const now = new Map(filedSnapshot(e.bookings, r).map((b) => [b.id, b]))
+  const name = (b) => `${b.date} ${b.counterparty} ${formatEUR(b.total_cents)}`
+  const keys = ["direction", "btw_type", "vat_rate", "total_cents", "vat_cents", "status"]
+  const added = [...now.values()].filter((b) => !then.has(b.id)).map((b) => `added ${name(b)} (${b.btw_type || "no BTW type"})`)
+  const gone = [...then.values()].filter((b) => !now.has(b.id)).map((b) => `removed ${name(b)}`)
+  const diff = [...now.values()].filter((b) => then.has(b.id) && keys.some((k) => then.get(b.id)[k] !== b[k])).map((b) => `changed ${name(b)} (${keys.filter((k) => then.get(b.id)[k] !== b[k]).map((k) => `${k} ${then.get(b.id)[k]} → ${b[k]}`).join(", ")})`)
+  const all = [...added, ...gone, ...diff]
+  return all.length ? all.join("; ") : "no booking changed; the difference is in how it is computed"
 }
 
 /** Walks the bank's balances from the one line no other line leads to; backs up when a repeated balance leads the wrong way. */

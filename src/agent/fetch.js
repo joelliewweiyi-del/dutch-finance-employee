@@ -3,7 +3,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { loadEntity } from "../entity.js"
-import { fetchQontoRaw } from "../import/qonto.js"
+import { fetchQontoRaw, fetchQontoBalance } from "../import/qonto.js"
 
 const day = (ms) => new Date(ms).toISOString().slice(0, 10)
 
@@ -24,12 +24,13 @@ export async function fetchQonto(dir, { credentials, daysBack = 40, today, fetch
     let from = last ? day(Date.parse(last) - 7 * 86400000) : e.config.start || day(now - 400 * 86400000)
     if (from > day(now - daysBack * 86400000)) from = day(now - daysBack * 86400000)
     const raw = await fetchQontoRaw({ login: credentials.user, secretKey: credentials.secret, iban: acc.iban, from, to: today, fetchImpl })
+    const balance = await fetchQontoBalance({ login: credentials.user, secretKey: credentials.secret, iban: acc.iban, fetchImpl }).catch(() => null)
     fs.mkdirSync(e.p.inbox, { recursive: true })
     let out = path.join(e.p.inbox, `qonto-${acc.iban}-${today}.json`)
     // A file not yet imported is never replaced: the next import reads both, and ids dedupe.
     for (let i = 2; fs.existsSync(out); i++) out = path.join(e.p.inbox, `qonto-${acc.iban}-${today}-${i}.json`)
     // Today is not complete yet, so the data covers up to yesterday.
-    fs.writeFileSync(out, JSON.stringify({ iban: acc.iban, covered_until: day(now - 86400000), transactions: raw }, null, 1))
+    fs.writeFileSync(out, JSON.stringify({ iban: acc.iban, covered_until: day(now - 86400000), ...(balance ? { balance } : {}), transactions: raw }, null, 1))
     fetched += raw.length
     files.push(out)
   }
