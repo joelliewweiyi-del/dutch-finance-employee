@@ -31,7 +31,7 @@ export function entryLines(x, afas, problems) {
       AmDe: amount(l.cents > 0 ? l.cents : 0),
       AmCr: amount(l.cents < 0 ? -l.cents : 0),
     }
-    if (l.btw && !l.btw.startsWith("?")) {
+    if (l.btw) {
       if (vat[l.btw] && String(vat[l.btw]).length > LIMITS.VaId) throw new Error(`AFAS VAT code "${vat[l.btw]}" for ${l.btw} is longer than ${LIMITS.VaId} characters`)
       if (vat[l.btw]) Fields.VaId = String(vat[l.btw])
       else problems.add(`no AFAS VAT code for "${l.btw}": add it to ledger.afas.vat`)

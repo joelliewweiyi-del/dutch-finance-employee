@@ -138,7 +138,7 @@ test("a closed period moves a reversal and its new version to the first open mon
 })
 
 test("a month with an untyped entry waits, with every month after it; a missing VAT code sends nothing; another administration's log is refused", async () => {
-  const e = entity([bk({ id: "b1" }), bk({ id: "b2", date: "2026-09-03", btw_type: "", counterparty: "Railway" }), bk({ id: "b3", date: "2026-10-03" })])
+  const e = entity([bk({ id: "b1" }), bk({ id: "b2", date: "2026-09-03", btw_type: "", counterparty: "Railway" }), bk({ id: "b3", date: "2026-10-03", btw_type: "icl_verwerving", vat_cents: 0 })])
   const plan = planPostings(buildJournal(e, { to: "2026-10-28" }), AFAS, readLog(tmpLog()), { to: "2026-10" })
   assert.deepEqual(plan.items.map((i) => i.id), ["b1"])
   assert.deepEqual([plan.waiting.from, plan.waiting.count], ["2026-09", 2])

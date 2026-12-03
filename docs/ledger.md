@@ -86,8 +86,11 @@ hand), and sends nothing. With `--send` it needs `FM_AFAS_ENV` (the environment 
   the books. Before each call the entry is marked pending; after AFAS's answer it is logged. A call
   whose answer was lost (a timeout after AFAS booked) stays pending, and the next `--send` first looks
   its voucher up in AFAS: there, it is logged; not there, it is planned again. Never posted twice.
-- Before any call, `--send` reads the vouchers AFAS holds. One that the log does not know stops the
-  send: the log is missing or old, and is to be restored from git.
+- Before any call, `--send` reads the vouchers AFAS holds. One of the engine's own shape that the log
+  does not know stops the send: the log is missing or old, and is to be restored from git. The check
+  counts such lines as the ledger's, so an extra entry shows as a difference.
+- AFAS refused, and booked nothing, only on a 4xx or a 500 with AFAS's own error. A gateway's 502, 503
+  or 504 may come after a booking: that entry stays pending and is looked up on the next run.
 - Voucher numbers (`BpNr`): the entry id, then `id~2`, `id~3` for later versions; a reversal is `R`
   plus the voucher it reverses. A version number is never reused.
 - The ledger is rebuilt from the books every run. An entry whose amounts, accounts, codes or date
