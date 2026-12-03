@@ -6,7 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { buildJournal, statements, crossChecks, trialBalance, balanceChain } from "../src/ledger.js"
-import { toFiEntries } from "../src/afas.js"
+import { planPostings, readLog } from "../src/afas-post.js"
 import { computeReturn, quarterRange } from "../src/btw.js"
 import { loadEntity } from "../src/entity.js"
 
@@ -151,58 +151,52 @@ function validate(fields, part) {
   return problems
 }
 
-test("AFAS: every field fits AFAS's own schema; one payload per journal and month; entries keep their lines together", () => {
+const plan = (j, afas) => planPostings(j, afas, readLog(path.join(os.tmpdir(), "no-such-log.json")), { to: "2026-12" })
+
+test("AFAS: every field fits AFAS's own schema; one entry per payload; an invoice number too long for InId goes in the text", () => {
   const e = entity([bk({ id: "b1", invoice_number: "in_1UOdilHBax7L5HDf22q84ja6" }), bk({ id: "b2", date: "2026-08-12", invoice_number: "F-12" })])
   const j = buildJournal(e, { to: "2026-08-31" })
-  assert.throws(() => toFiEntries(j, {}), /ledger\.afas\.unit.*administration number/)
-  const { payloads, problems } = toFiEntries(j, { unit: 3, accounts: { "1600": "1610" }, vat: { binnenland21: "5" } })
-  assert.deepEqual(problems, [])
-  assert.deepEqual(payloads.map((p) => p.name), ["inkoop-2026-08.json"])
-  const par = payloads[0].body.FiEntryPar.Element
-  assert.deepEqual(validate(par.Fields, SCHEMA.header), [])
-  const lines = par.Objects.FiEntries.Element.map((l) => l.Fields)
-  for (const l of lines) assert.deepEqual(validate(l, SCHEMA.line), [], JSON.stringify(l))
-  assert.deepEqual(lines.map((l) => [l.EnNo, l.AcNr, l.AmDe, l.AmCr, l.VaId]), [
-    [1, "4999", 100, 0, "5"], [1, "1520", 21, 0, "5"], [1, "1610", 0, 121, undefined],
-    [2, "4999", 100, 0, "5"], [2, "1520", 21, 0, "5"], [2, "1610", 0, 121, undefined],
-  ])
+  assert.throws(() => plan(j, {}), /ledger\.afas\.unit.*administration number/)
+  const p = plan(j, { unit: 3, accounts: { "1600": "1610" }, vat: { binnenland21: "5" } })
+  assert.deepEqual(p.problems, [])
+  assert.deepEqual(p.items.map((i) => i.voucher), ["b1", "b2"])
+  for (const i of p.items) {
+    const par = i.body.FiEntryPar.Element
+    assert.deepEqual(validate(par.Fields, SCHEMA.header), [])
+    for (const l of par.Objects.FiEntries.Element) assert.deepEqual(validate(l.Fields, SCHEMA.line), [], JSON.stringify(l))
+  }
+  const lines = p.items[0].body.FiEntryPar.Element.Objects.FiEntries.Element.map((l) => l.Fields)
+  assert.deepEqual(lines.map((l) => [l.EnNo, l.AcNr, l.AmDe, l.AmCr, l.VaId]), [[1, "4999", 100, 0, "5"], [1, "1520", 21, 0, "5"], [1, "1610", 0, 121, undefined]])
   assert.equal(lines[0].InId, undefined, "an invoice number over 12 characters is not cut")
   assert.match(lines[0].Ds, /\(factuur in_1UOdilHBax7L5HDf22q84ja6\)$/)
-  assert.equal(lines[3].InId, "F-12")
-  assert.deepEqual(toFiEntries(j, { unit: 3 }).problems, ['no AFAS VAT code for "binnenland21": add it to ledger.afas.vat'])
-  assert.throws(() => toFiEntries(j, { unit: 3, vat: { binnenland21: "1234" } }), /longer than 3/)
+  assert.equal(p.items[1].body.FiEntryPar.Element.Objects.FiEntries.Element[0].Fields.InId, "F-12")
+  assert.deepEqual(plan(j, { unit: 3 }).problems, ['no AFAS VAT code for "binnenland21": add it to ledger.afas.vat'])
+  assert.throws(() => plan(j, { unit: 3, vat: { binnenland21: "1234" } }), /longer than 3/)
 })
 
-test("AFAS: the agent's depreciation goes along only when asked; AFAS may write the asset off itself", () => {
+test("AFAS: the agent's depreciation and BTW settlement go along only when asked; AFAS does both itself", () => {
   const mac = bk({ id: "mac", date: "2026-10-12", total_cents: 172900, vat_cents: 30007, base_cents: 142893, category: "inventaris" })
   const j = buildJournal(entity([mac]), { to: "2026-11-30" })
-  const names = (afas) => toFiEntries(j, { unit: 3, vat: { binnenland21: "5" }, ...afas }).payloads.map((p) => p.name)
-  assert.deepEqual(names({}), ["inkoop-2026-10.json"])
-  assert.deepEqual(names({ depreciation: true }), ["inkoop-2026-10.json", "memoriaal-2026-10.json", "memoriaal-2026-11.json"])  // An ended quarter: AFAS settles its own BTW, so the agent's settlement stays out unless asked (second critic, 3 Dec 2026).
+  const kinds = (afas) => plan(j, { unit: 3, vat: { binnenland21: "5" }, ...afas }).items.map((i) => `${i.journal} ${i.on.slice(0, 7)}`)
+  assert.deepEqual(kinds({}), ["inkoop 2026-10"])
+  assert.deepEqual(kinds({ depreciation: true }), ["inkoop 2026-10", "memoriaal 2026-10", "memoriaal 2026-11"])
+  // An ended quarter: AFAS settles its own BTW, so the agent's settlement stays out unless asked (second critic, 3 Dec 2026).
   const ended = buildJournal(entity([bk({ id: "b1" })]), { to: "2026-10-31" })
   assert.equal(ended.entries.filter((x) => x.kind === "btw").length, 1)
-  const out = (afas) => toFiEntries(ended, { unit: 3, vat: { binnenland21: "5" }, ...afas }).payloads.map((p) => p.name)
-  assert.deepEqual(out({}), ["inkoop-2026-08.json"])
-  assert.deepEqual(out({ btw_settlement: true }), ["inkoop-2026-08.json", "memoriaal-2026-09.json"])
+  const out = (afas) => plan(ended, { unit: 3, vat: { binnenland21: "5" }, ...afas }).items.map((i) => `${i.journal} ${i.on.slice(0, 7)}`)
+  assert.deepEqual(out({}), ["inkoop 2026-08"])
+  assert.deepEqual(out({ btw_settlement: true }), ["inkoop 2026-08", "memoriaal 2026-09"])
 })
 
-test("fm journal writes the ledger page; --afas refuses while VAT codes are missing, and writes once they are there", () => {
+test("fm journal writes the ledger page; --afas is gone, and says what posts instead", () => {
   const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ledger-cli-")), "co")
   fs.cpSync(path.resolve("examples/quickstart/studio"), dir, { recursive: true })
   assert.equal(spawnSync("node", ["bin/fm.js", "run", dir, "--today", "2026-10-15"], { encoding: "utf8" }).status, 0, "the quickstart imports")
-  const cfg = JSON.parse(fs.readFileSync(path.join(dir, "entity.json"), "utf8"))
-  const out = path.join(dir, "afas")
-  const journal = () => spawnSync("node", ["bin/fm.js", "journal", dir, "--to", "2026-10-15", "--afas", out], { encoding: "utf8" })
-  fs.writeFileSync(path.join(dir, "entity.json"), JSON.stringify({ ...cfg, ledger: { afas: { unit: 3 } } }))
-  const refused = journal()
-  assert.notEqual(refused.status, 0)
-  assert.match(refused.stderr, /AFAS payloads not written: no AFAS VAT code for/)
-  assert.ok(fs.existsSync(path.join(dir, "reports/grootboek-2026-10-15.md")), "the ledger page is written anyway")
-  assert.ok(!fs.existsSync(out))
-  const codes = Object.fromEntries([...refused.stderr.matchAll(/no AFAS VAT code for "([^"]+)"/g)].map((m, i) => [m[1], String(i + 1)]))
-  fs.writeFileSync(path.join(dir, "entity.json"), JSON.stringify({ ...cfg, ledger: { afas: { unit: 3, vat: codes } } }))
-  const ok = journal()
+  const ok = spawnSync("node", ["bin/fm.js", "journal", dir, "--to", "2026-10-15"], { encoding: "utf8" })
   assert.equal(ok.status, 0, ok.stderr)
   assert.match(ok.stdout, /## Balans per 2026-10-15/)
-  assert.ok(fs.readdirSync(out).some((f) => /^(inkoop|verkoop|bank)-2026-\d\d\.json$/.test(f)))
+  assert.ok(fs.existsSync(path.join(dir, "reports/grootboek-2026-10-15.md")))
+  const old = spawnSync("node", ["bin/fm.js", "journal", dir, "--to", "2026-10-15", "--afas", path.join(dir, "out")], { encoding: "utf8" })
+  assert.notEqual(old.status, 0)
+  assert.match(old.stderr, /--afas is gone: fm afas post/)
 })

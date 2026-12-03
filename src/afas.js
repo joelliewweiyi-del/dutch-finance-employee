@@ -50,17 +50,3 @@ export function payloadBody({ journal, date, entries }, afas) {
   if (de !== cr) throw new Error(`AFAS payload ${journal} ${date} does not balance: debit ${de}, credit ${cr} cents`)
   return { FiEntryPar: { Element: { Fields: { Year: Number(date.slice(0, 4)), Peri: Number(date.slice(5, 7)), UnId: afas.unit, JoCo: String(journals[journal]) }, Objects: { FiEntries: { Element: lines } } } } }
 }
-
-/** Files to read: one payload per journal per month. Returns { payloads: [{ name, body }], problems: [text] }. */
-export function toFiEntries({ entries }, afas = {}) {
-  requireUnit(afas)
-  const problems = new Set()
-  const groups = new Map()
-  for (const x of postable(entries, afas)) {
-    const key = `${x.journal}-${x.date.slice(0, 7)}`
-    if (!groups.has(key)) groups.set(key, { journal: x.journal, date: x.date, entries: [] })
-    groups.get(key).entries.push(entryLines(x, afas, problems))
-  }
-  const payloads = [...groups].map(([key, g]) => ({ name: `${key}.json`, body: payloadBody(g, afas) }))
-  return { payloads: payloads.sort((a, b) => a.name.localeCompare(b.name)), problems: [...problems].sort() }
-}

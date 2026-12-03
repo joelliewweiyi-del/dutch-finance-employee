@@ -8,7 +8,7 @@ import { fetchQontoRaw, fetchQontoBalance } from "../import/qonto.js"
 const day = (ms) => new Date(ms).toISOString().slice(0, 10)
 
 /** Fetch Qonto for one company. `credentials` is { user, secret } or null. */
-export async function fetchQonto(dir, { credentials, daysBack = 40, today, fetchImpl }) {
+export async function fetchQonto(dir, { credentials, daysBack = 40, today, fetchImpl, clock }) {
   const e = loadEntity(dir)
   const accounts = (e.config.accounts || []).filter((a) => a.bank === "qonto")
   if (!accounts.length) return { entity: e.config.name, skipped: "no Qonto account" }
@@ -24,7 +24,7 @@ export async function fetchQonto(dir, { credentials, daysBack = 40, today, fetch
     let from = last ? day(Date.parse(last) - 7 * 86400000) : e.config.start || day(now - 400 * 86400000)
     if (from > day(now - daysBack * 86400000)) from = day(now - daysBack * 86400000)
     const raw = await fetchQontoRaw({ login: credentials.user, secretKey: credentials.secret, iban: acc.iban, from, to: today, fetchImpl })
-    const balance = await fetchQontoBalance({ login: credentials.user, secretKey: credentials.secret, iban: acc.iban, fetchImpl }).catch(() => null)
+    const balance = await fetchQontoBalance({ login: credentials.user, secretKey: credentials.secret, iban: acc.iban, fetchImpl, ...(clock ? { now: clock } : {}) }).catch(() => null)
     fs.mkdirSync(e.p.inbox, { recursive: true })
     let out = path.join(e.p.inbox, `qonto-${acc.iban}-${today}.json`)
     // A file not yet imported is never replaced: the next import reads both, and ids dedupe.

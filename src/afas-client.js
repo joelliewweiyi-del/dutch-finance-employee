@@ -6,29 +6,37 @@ export function afasClient({ env = process.env.FM_AFAS_ENV, token = process.env.
   const digits = String(env).replace(/[^0-9]/g, "")
   const base = `https://${digits}.rest.afas.online/profitrestservices`
   const headers = { Authorization: `AfasToken ${Buffer.from(token, "utf8").toString("base64")}`, Accept: "application/json", "Accept-Language": "nl-nl" }
-  const fail = async (res, what) => {
+  // An HTTP answer that is not OK means AFAS refused and booked nothing; `refused` tells it apart from a lost answer.
+  const refusal = async (res, what) => {
     let detail = ""
     try {
       const body = await res.json()
       detail = body.externalMessage || body.message || ""
     } catch {}
-    const fix = res.status === 401 || res.status === 403 ? "the token is wrong or lacks this connector: ask the AFAS administrator to check the app connector" : res.status >= 500 ? "AFAS refused it; read the message, fix the entry or the codes, then run again" : "check the request"
-    return new Error(`AFAS ${what}: HTTP ${res.status}${detail ? ` (${detail})` : ""}; ${fix}`)
+    const fix = res.status === 401 || res.status === 403 ? "the token is wrong or lacks this connector: ask the AFAS administrator to check the app connector" : res.status >= 500 ? "AFAS refused it; read the message, fix the entry, the codes or ledger.afas.closed_through, then run again" : "check the request"
+    return Object.assign(new Error(`AFAS ${what}: HTTP ${res.status}${detail ? ` (${detail})` : ""}; ${fix}`), { refused: true })
   }
   return {
     async post(connector, body) {
       const res = await fetchImpl(`${base}/connectors/${connector}`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) })
-      if (!res.ok) throw await fail(res, `POST ${connector}`)
-      return res.json()
+      if (!res.ok) throw await refusal(res, `POST ${connector}`)
+      try {
+        return await res.json()
+      } catch {
+        return {}
+      }
     },
-    /** Every row of a GetConnector, with filters { field: value } (operator 1, equal). */
-    async rows(connector, filters = {}) {
+    /** Every row of a GetConnector, with filters { field: value } (equal); a sort keeps paging stable (critic, 3 Dec 2026). */
+    async rows(connector, filters = {}, { orderBy = [] } = {}) {
       const keys = Object.keys(filters)
-      const q = keys.length ? `filterfieldids=${keys.join(",")}&filtervalues=${keys.map((k) => encodeURIComponent(filters[k])).join(",")}&operatortypes=${keys.map(() => 1).join(",")}&` : ""
+      const q = [
+        ...(keys.length ? [`filterfieldids=${keys.join(",")}`, `filtervalues=${keys.map((k) => encodeURIComponent(filters[k])).join(",")}`, `operatortypes=${keys.map(() => 1).join(",")}`] : []),
+        ...(orderBy.length ? [`orderbyfieldids=${orderBy.join(",")}`] : []),
+      ].join("&")
       const out = []
       for (let skip = 0; ; skip += PAGE) {
-        const res = await fetchImpl(`${base}/connectors/${connector}?${q}skip=${skip}&take=${PAGE}`, { headers })
-        if (!res.ok) throw await fail(res, `GET ${connector}`)
+        const res = await fetchImpl(`${base}/connectors/${connector}?${q ? `${q}&` : ""}skip=${skip}&take=${PAGE}`, { headers })
+        if (!res.ok) throw await refusal(res, `GET ${connector}`)
         const rows = (await res.json()).rows || []
         out.push(...rows)
         if (rows.length < PAGE) return out

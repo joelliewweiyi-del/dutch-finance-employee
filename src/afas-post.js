@@ -7,29 +7,42 @@ import { LIMITS, entryLines, payloadBody, postable, requireUnit } from "./afas.j
 export const logPath = (e) => path.join(e.p.dir, "afas", "posted.json")
 
 export function readLog(file) {
-  if (!fs.existsSync(file)) return { unit: null, entries: {}, history: [] }
-  return JSON.parse(fs.readFileSync(file, "utf8"))
+  if (!fs.existsSync(file)) return { unit: null, entries: {}, versions: {}, pending: null, history: [] }
+  return { versions: {}, pending: null, ...JSON.parse(fs.readFileSync(file, "utf8")) }
 }
 
-function writeLog(file, log) {
+export function writeLog(file, log) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.tmp`
   fs.writeFileSync(tmp, JSON.stringify(log, null, 1) + "\n")
   fs.renameSync(tmp, file)
 }
 
-const hashOf = (journal, lines) => crypto.createHash("sha256").update(JSON.stringify({ journal, lines })).digest("hex").slice(0, 16)
+// Text and dates the agent rewrites do not make an entry new; amounts, accounts and codes do (critic, 3 Dec 2026).
+const hashOf = (journal, date, lines) => crypto.createHash("sha256").update(JSON.stringify({ journal, date, lines: lines.map(({ Ds, BpNr, EnDa, ...rest }) => rest) })).digest("hex").slice(0, 16)
 
-/** The same lines with debit and credit swapped, under their own voucher number. */
-function reversed(posted) {
-  return posted.lines.map((f) => ({
-    ...f,
-    BpNr: `R${f.BpNr}`.slice(0, LIMITS.BpNr),
-    Ds: `Correctie: ${f.Ds}`.slice(0, LIMITS.Ds),
-    AmDe: f.AmCr,
-    AmCr: f.AmDe,
-  }))
+const voucherOf = (id, version) => {
+  const v = version > 1 ? `${id}~${version}` : id
+  if (`R${v}`.length > LIMITS.BpNr) throw new Error(`entry ${id} is too long for an AFAS voucher number (BpNr, ${LIMITS.BpNr} characters) once versioned`)
+  return v
 }
+
+const nextMonth = (ym) => {
+  const [y, m] = ym.split("-").map(Number)
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`
+}
+
+/** The date AFAS books on: the entry's own, or the first day after the periods AFAS has closed. */
+const bookingDate = (date, closedThrough) => (closedThrough && date.slice(0, 7) <= closedThrough ? `${nextMonth(closedThrough)}-01` : date)
+
+function item(kind, { id, journal, date, lines, voucher, version, hash }, afas) {
+  const on = bookingDate(date, afas.closed_through)
+  const ls = lines.map((f) => ({ ...f, BpNr: voucher, EnDa: on }))
+  return { kind, id, journal, date, on, voucher, version, hash, lines: ls, body: payloadBody({ journal, date: on, entries: [ls] }, afas) }
+}
+
+/** The same lines with debit and credit swapped, under the voucher R + the reversed one. */
+const reversalOf = (id, p, afas) => item("reversal", { id, journal: p.journal, date: p.date, voucher: `R${p.voucher}`, version: p.version, lines: p.lines.map((f) => ({ ...f, Ds: `Correctie: ${f.Ds}`.slice(0, LIMITS.Ds), AmDe: f.AmCr, AmCr: f.AmDe })) }, afas)
 
 /** What to send so AFAS holds the ledger through month `to`; an untyped month waits, as AFAS's return comes from VAT codes (spec 3 Dec 2026). */
 export function planPostings(j, afas, log, { to, from = "" }) {
@@ -37,54 +50,88 @@ export function planPostings(j, afas, log, { to, from = "" }) {
   if (log.unit !== null && log.unit !== afas.unit) throw new Error(`the posting log is for AFAS administration ${log.unit}, entity.json says ${afas.unit}. A new administration needs its own log: move afas/posted.json away first.`)
   const end = `${to}-31`
   const problems = new Set()
-  const wanted = new Map()
+  const items = []
+  const wanted = new Set()
+  let unchanged = 0
   for (const x of postable(j.entries, afas)) {
     if (x.date > end || x.date < from) continue
+    wanted.add(x.id)
     const lines = entryLines(x, afas, problems)
-    wanted.set(x.id, { id: x.id, journal: x.journal, date: x.date, lines, hash: hashOf(x.journal, lines) })
-  }
-  const items = []
-  let unchanged = 0
-  for (const w of wanted.values()) {
-    const p = log.entries[w.id]
-    if (p && p.hash === w.hash) unchanged++
-    else {
-      if (p) items.push({ kind: "reversal", id: w.id, journal: p.journal, date: p.date, lines: reversed(p) })
-      items.push({ kind: "new", ...w })
+    const hash = hashOf(x.journal, x.date, lines)
+    const p = log.entries[x.id]
+    if (p && p.hash === hash) {
+      unchanged++
+      continue
     }
+    if (p) items.push(reversalOf(x.id, p, afas))
+    // A version number is never reused: AFAS keeps every voucher it booked, reversed or not.
+    const version = (log.versions?.[x.id] ?? 0) + 1
+    items.push(item("new", { id: x.id, journal: x.journal, date: x.date, lines, version, voucher: voucherOf(x.id, version), hash }, afas))
   }
-  for (const [id, p] of Object.entries(log.entries)) if (!wanted.has(id) && p.date <= end && p.date >= from) items.push({ kind: "reversal", id, journal: p.journal, date: p.date, lines: reversed(p), gone: true })
-  // A reversal goes in the period of what it reverses, before the new version.
-  items.sort((a, b) => a.date.slice(0, 7).localeCompare(b.date.slice(0, 7)) || (a.kind === "reversal" ? 0 : 1) - (b.kind === "reversal" ? 0 : 1) || a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
-  const untyped = j.flags.filter((f) => f.key.startsWith("type:")).map((f) => f.key.slice(5))
-  const firstBlocked = items.filter((i) => i.kind === "new" && untyped.includes(i.id)).map((i) => i.date.slice(0, 7)).sort()[0]
-  const waiting = firstBlocked ? items.filter((i) => i.date.slice(0, 7) >= firstBlocked) : []
+  for (const [id, p] of Object.entries(log.entries)) if (!wanted.has(id) && p.date <= end && p.date >= from) items.push({ ...reversalOf(id, p, afas), gone: true })
+  // A month's reversals go first, then its new versions.
+  items.sort((a, b) => a.on.slice(0, 7).localeCompare(b.on.slice(0, 7)) || (a.kind === "reversal" ? 0 : 1) - (b.kind === "reversal" ? 0 : 1) || a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
+  const untyped = new Set(j.flags.filter((f) => f.key.startsWith("type:")).map((f) => f.key.slice(5)))
+  const firstBlocked = items.filter((i) => i.kind === "new" && untyped.has(i.id)).map((i) => i.on.slice(0, 7)).sort()[0]
+  const waiting = firstBlocked ? items.filter((i) => i.on.slice(0, 7) >= firstBlocked) : []
   return {
-    items: items.filter((i) => !waiting.includes(i)).map((i) => ({ ...i, body: payloadBody({ journal: i.journal, date: i.date, entries: [i.lines] }, afas) })),
+    items: items.filter((i) => !waiting.includes(i)),
     unchanged,
     waiting: firstBlocked ? { from: firstBlocked, count: waiting.length, untyped: j.flags.filter((f) => f.key.startsWith("type:") && waiting.some((w) => w.id === f.key.slice(5))).map((f) => f.text) } : null,
     problems: [...problems].sort(),
   }
 }
 
-/** One call per entry, as AFAS answers one entry number per call; the log is written after each accepted call (spec 3 Dec 2026). */
-export async function sendPlan(plan, { client, file, log, unit, now = () => new Date().toISOString() }) {
+/** The voucher numbers AFAS holds for the administration: the only way to know what a lost answer did. */
+export async function vouchersInAfas(client, unit) {
+  const rows = await client.rows("Profit_Transactions_Allocated", { UnitId: unit }, { orderBy: ["EntryNo", "SeqNo"] })
+  return new Set(rows.map((r) => String(r.VoucherNo ?? "")))
+}
+
+function apply(log, it, afasEntry, at) {
+  if (it.kind === "new") log.versions = { ...(log.versions || {}), [it.id]: it.version }
+  if (it.kind === "new") log.entries[it.id] = { version: it.version, voucher: it.voucher, hash: it.hash, journal: it.journal, date: it.date, on: it.on, lines: it.lines, afas_entry: afasEntry, posted_at: at }
+  else delete log.entries[it.id]
+  log.history.push({ at, kind: it.kind, id: it.id, voucher: it.voucher, afas_entry: afasEntry })
+}
+
+/** A call whose answer was lost is settled by what AFAS holds, before anything else is planned. */
+export function settlePending(log, held, now = () => new Date().toISOString()) {
+  if (!log.pending) return null
+  const it = log.pending
+  const booked = held.has(it.voucher)
+  if (booked) apply(log, it, null, now())
+  log.pending = null
+  return { voucher: it.voucher, booked }
+}
+
+/** One call per entry, as AFAS answers one entry number per call; a pending mark before each call keeps a lost answer from posting twice (critic, 3 Dec 2026). */
+export async function sendPlan(plan, { client, file, log, unit, held, now = () => new Date().toISOString() }) {
   if (plan.problems.length) throw new Error(`nothing sent: ${plan.problems.join("; ")}`)
+  if (log.pending) throw new Error(`the call for voucher ${log.pending.voucher} has no answer yet: settle it against AFAS first (fm afas post --send does)`)
+  const known = plan.items.filter((i) => held.has(i.voucher))
+  if (known.length) throw new Error(`nothing sent: AFAS already holds voucher(s) ${known.map((i) => i.voucher).slice(0, 5).join(", ")} that the log does not. The log afas/posted.json is missing or old: restore it from git, then run again.`)
   const sent = []
   log.unit = unit
-  for (const item of plan.items) {
+  for (const it of plan.items) {
+    log.pending = { kind: it.kind, id: it.id, voucher: it.voucher, version: it.version, hash: it.hash, journal: it.journal, date: it.date, on: it.on, lines: it.lines }
+    writeLog(file, log)
     let res
     try {
-      res = await client.post("FiEntries", item.body)
+      res = await client.post("FiEntries", it.body)
     } catch (err) {
-      return { sent, failed: { item, error: err.message } }
+      if (err.refused) {
+        log.pending = null
+        writeLog(file, log)
+        return { sent, failed: { item: it, error: err.message, unknown: false } }
+      }
+      return { sent, failed: { item: it, error: `${err.message}. No answer from AFAS: whether it booked voucher ${it.voucher} is unknown; the next --send looks it up in AFAS before anything else`, unknown: true } }
     }
     const afasEntry = res?.results?.FiEntryPar?.EnNo ?? null
-    if (item.kind === "new") log.entries[item.id] = { hash: item.hash, journal: item.journal, date: item.date, lines: item.lines, afas_entry: afasEntry, posted_at: now() }
-    else delete log.entries[item.id]
-    log.history.push({ at: now(), kind: item.kind, id: item.id, voucher: item.lines[0]?.BpNr, afas_entry: afasEntry })
+    log.pending = null
+    apply(log, it, afasEntry, now())
     writeLog(file, log)
-    sent.push({ kind: item.kind, id: item.id, afas_entry: afasEntry })
+    sent.push({ kind: it.kind, id: it.id, voucher: it.voucher, afas_entry: afasEntry })
   }
   return { sent, failed: null }
 }

@@ -13,7 +13,7 @@ import { watch, quarterOf, previousQuarter, bankCoveredUntil } from "./watch.js"
 import { renderDashboard } from "./dashboard.js"
 import { runModules } from "./modules/index.js"
 import { buildJournal, renderLedger, filedSnapshot } from "./ledger.js"
-import { toFiEntries, postable } from "./afas.js"
+import { postable } from "./afas.js"
 
 const HELP = `fm — Dutch BTW bookkeeping from bank statements and invoices
 
@@ -23,7 +23,7 @@ const HELP = `fm — Dutch BTW bookkeeping from bank statements and invoices
   fm match <dir>                 link bank lines to bookings
   fm report <dir> --quarter 2026-Q3 [--out file] [--lang en]   reports are Dutch unless entity.json has "lang": "en"
   fm watch <dir> [--today YYYY-MM-DD]
-  fm journal <dir> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--afas <outdir>]
+  fm journal <dir> [--from YYYY-MM-DD] [--to YYYY-MM-DD]
                                  the double-entry ledger: balance sheet, profit and loss, trial balance,
                                  checks; with --afas also the AFAS FiEntries payloads as files (nothing is sent)
   fm run <dir> [--today YYYY-MM-DD]   import the inbox, classify, match, write reports, watch
@@ -32,7 +32,7 @@ const HELP = `fm — Dutch BTW bookkeeping from bank statements and invoices
                                  figures in whole euros; its bookings are kept to name what changes later
   fm afas post <dir> --to YYYY-MM [--send]   plan (and with --send post) the ledger to AFAS through that month;
                                  a changed entry goes as a reversal plus the new version; log in afas/posted.json
-  fm afas check <dir>            AFAS's lines against what the log says was posted, per period and account
+  fm afas check <dir> --to YYYY-MM   AFAS's lines against the ledger, per account through that month
   fm afas map <dir> <chart.csv>  propose the AFAS account for each ledger account, from AFAS's chart export
   fm dismiss <dir> <key>...      silence a message you checked (the key is in the run output)
   fm dashboard <dir>... --out books.html [--today YYYY-MM-DD]   one page for all companies
@@ -238,32 +238,45 @@ const monthEnd = (ym) => {
 }
 
 async function afasCommand(sub, dir, file, opt) {
+  const { requireUnit: requireUnitOf } = await import("./afas.js")
   if (!dir) throw new Error("give the entity folder")
   const eur = (n) => n.toFixed(2)
   if (sub === "post") {
-    const { planPostings, sendPlan, readLog, logPath } = await import("./afas-post.js")
+    const { planPostings, sendPlan, readLog, writeLog, logPath, vouchersInAfas, settlePending } = await import("./afas-post.js")
     const end = monthEnd(opt.to)
     const { e } = refresh(dir)
     const afas = e.config.ledger?.afas || {}
     const j = buildJournal(e, { to: end })
-    const log = readLog(logPath(e))
+    const file = logPath(e)
+    const log = readLog(file)
+    let client = null
+    let held = null
+    if (opt.send) {
+      const { afasClient } = await import("./afas-client.js")
+      client = afasClient()
+      requireUnitOf(afas)
+      held = await vouchersInAfas(client, afas.unit)
+      const settled = settlePending(log, held)
+      if (settled) {
+        writeLog(file, log)
+        console.log(`the unanswered call for voucher ${settled.voucher}: AFAS ${settled.booked ? "holds it, so it is in the log now" : "does not hold it, so it is planned again"}`)
+      }
+    } else if (log.pending) console.log(`the call for voucher ${log.pending.voucher} has no answer yet; --send looks it up in AFAS first`)
     const plan = planPostings(j, afas, log, { to: opt.to, from: afas.from || "" })
-    if (plan.problems.length) throw new Error(`nothing can be sent: ${plan.problems.join("; ")}. Add the codes to entity.json "ledger.afas", then run again.`)
-    const out = path.join(e.p.dir, "afas", "outbox")
-    fs.rmSync(out, { recursive: true, force: true })
-    fs.mkdirSync(out, { recursive: true })
-    plan.items.forEach((i, n) => fs.writeFileSync(path.join(out, `${String(n + 1).padStart(4, "0")}-${i.kind}-${i.id.replace(/[^\w.-]/g, "_")}.json`), JSON.stringify(i.body, null, 2) + "\n"))
+    const preview = path.join(e.p.dir, "afas", "preview.json")
+    fs.mkdirSync(path.dirname(preview), { recursive: true })
+    fs.writeFileSync(preview, JSON.stringify({ note: "a preview: never import this file into AFAS by hand; fm afas post --send posts and keeps the log", through: opt.to, items: plan.items.map((i) => ({ kind: i.kind, voucher: i.voucher, on: i.on, body: i.body })) }, null, 1) + "\n")
     const count = (k) => plan.items.filter((i) => i.kind === k).length
-    console.log(`${e.config.name}: through ${opt.to}: ${count("new")} to post, ${count("reversal")} reversal(s), ${plan.unchanged} already in AFAS. Payloads in ${out}`)
-    for (const i of plan.items) console.log(`  ${i.kind === "new" ? "+" : "-"} ${i.date} ${i.journal} ${i.id}${i.gone ? " (left the ledger)" : ""} ${eur(i.lines.reduce((s, l) => s + l.AmDe, 0))}`)
+    console.log(`${e.config.name}: through ${opt.to}: ${count("new")} to post, ${count("reversal")} reversal(s), ${plan.unchanged} already in AFAS. Preview in ${preview}`)
+    for (const i of plan.items) console.log(`  ${i.kind === "new" ? "+" : "-"} ${i.on}${i.on !== i.date ? ` (dated ${i.date}; its period is closed)` : ""} ${i.journal} ${i.voucher}${i.gone ? " (left the ledger)" : ""} ${eur(i.lines.reduce((s, l) => s + l.AmDe, 0))}`)
     if (plan.waiting) console.log(`waiting: ${plan.waiting.count} item(s) from ${plan.waiting.from} on, because these have no BTW type:\n${plan.waiting.untyped.map((t) => `  ${t}`).join("\n")}`)
+    if (plan.problems.length) console.log(`cannot be sent yet: ${plan.problems.join("; ")}. Add the codes to entity.json "ledger.afas".`)
     if (!opt.send) return console.log("Nothing sent. Run again with --send to post.")
-    const { afasClient } = await import("./afas-client.js")
-    const r = await sendPlan(plan, { client: afasClient(), file: logPath(e), log, unit: afas.unit })
-    console.log(`sent ${r.sent.length} of ${plan.items.length}; the log is ${logPath(e)}`)
+    const r = await sendPlan(plan, { client, file, log, unit: afas.unit, held })
+    console.log(`sent ${r.sent.length} of ${plan.items.length}; the log is ${file}`)
     if (r.failed) {
       process.exitCode = 1
-      console.log(`stopped at ${r.failed.item.kind} ${r.failed.item.id}: ${r.failed.error}. What was sent before it is in the log; run again after the fix and it goes on from there.`)
+      console.log(`stopped at ${r.failed.item.kind} ${r.failed.item.voucher}: ${r.failed.error}${r.failed.unknown ? "" : ". What was sent before it is in the log; run again after the fix and it goes on from there."}`)
     }
     return
   }
@@ -271,15 +284,16 @@ async function afasCommand(sub, dir, file, opt) {
     const { readLog, logPath } = await import("./afas-post.js")
     const { compareWithAfas } = await import("./afas-check.js")
     const { afasClient } = await import("./afas-client.js")
-    const { requireUnit } = await import("./afas.js")
-    const e = loadEntity(dir)
+    const end = monthEnd(opt.to)
+    const { e } = refresh(dir)
     const afas = e.config.ledger?.afas || {}
-    requireUnit(afas)
-    const rows = await afasClient().rows("Profit_Transactions_Allocated", { UnitId: afas.unit })
-    const r = compareWithAfas(readLog(logPath(e)), rows)
-    console.log(`${e.config.name}: ${rows.length} AFAS line(s), ${r.matched} from the agent; ${r.differences.length} difference(s)`)
-    for (const d of r.differences) console.log(`  ${d.key}: posted ${eur(d.posted / 100)}, AFAS ${eur(d.afas / 100)}`)
-    if (r.outside.length) console.log(`booked in AFAS outside the agent:\n${r.outside.map((o) => `  ${o.key}: ${eur(o.cents / 100)}`).join("\n")}`)
+    requireUnitOf(afas)
+    const rows = await afasClient().rows("Profit_Transactions_Allocated", { UnitId: afas.unit }, { orderBy: ["EntryNo", "SeqNo"] })
+    const r = compareWithAfas(buildJournal(e, { to: end }), afas, rows, { to: opt.to, log: readLog(logPath(e)) })
+    console.log(`${e.config.name}, through ${opt.to}: ${rows.length} AFAS line(s), ${r.matched} from the ledger; ${r.differences.length} account(s) differ`)
+    for (const d of r.differences) console.log(`  ${d.account}: ledger ${eur(d.ledger / 100)}, AFAS ${eur(d.afas / 100)}`)
+    if (r.differences.length) console.log("a difference is either not posted yet (fm afas post shows it) or AFAS holds something else: compare the two per entry")
+    if (r.outside.length) console.log(`booked in AFAS outside the ledger:\n${r.outside.map((o) => `  ${o.key}: ${eur(o.cents / 100)}`).join("\n")}`)
     if (r.note) console.log(r.note)
     if (r.differences.length || r.note) process.exitCode = 1
     return
@@ -345,14 +359,7 @@ export async function main(argv) {
       const text = renderLedger(e, j, { from, to })
       fs.mkdirSync(e.p.reports, { recursive: true })
       fs.writeFileSync(path.join(e.p.reports, `grootboek-${to}.md`), text, "utf8")
-      if (opt.afas) {
-        const { payloads, problems } = toFiEntries(j, e.config.ledger?.afas)
-        // A payload AFAS would book without VAT codes is not written: AFAS makes its BTW return from them.
-        if (problems.length) throw new Error(`AFAS payloads not written: ${problems.join("; ")}. Add the codes to entity.json "ledger.afas", then run again.`)
-        fs.mkdirSync(opt.afas, { recursive: true })
-        for (const p of payloads) fs.writeFileSync(path.join(opt.afas, p.name), JSON.stringify(p.body, null, 2) + "\n", "utf8")
-        console.error(`${payloads.length} AFAS payload(s) in ${opt.afas}`)
-      }
+      if (opt.afas) throw new Error("--afas is gone: fm afas post <dir> --to YYYY-MM shows what would go to AFAS, and only it posts, with its log")
       return console.log(text)
     }
     case "watch": {
@@ -390,10 +397,15 @@ export async function main(argv) {
       if (Object.values(figures).some((n) => !Number.isInteger(n))) throw new Error("--5a, --5b and --5c are whole euros as on the form, e.g. --5a 1671")
       if (Object.keys(figures).length) e.config.filed_figures = { ...(e.config.filed_figures || {}), [quarter]: figures }
       fs.writeFileSync(e.p.config, JSON.stringify(e.config, null, 2) + "\n")
+      // The snapshot is what was filed: written once, so a second fm filed for a typo keeps it (critic, 3 Dec 2026).
       const snap = path.join(e.p.dir, "returns", `${quarter}-filed-bookings.json`)
-      fs.mkdirSync(path.dirname(snap), { recursive: true })
-      fs.writeFileSync(snap, JSON.stringify({ quarter, filed: opt.date, bookings: filedSnapshot(e.bookings, quarterRange(quarter)) }, null, 1) + "\n")
-      return console.log(`${e.config.name}: ${quarter} filed on ${opt.date}${Object.keys(figures).length ? ` (${Object.entries(figures).map(([k, v]) => `${k} ${v}`).join(", ")})` : ""}; its bookings kept in ${path.relative(e.p.dir, snap)}`)
+      const kept = fs.existsSync(snap)
+      if (!kept) {
+        fs.mkdirSync(path.dirname(snap), { recursive: true })
+        fs.writeFileSync(snap, JSON.stringify({ quarter, filed: opt.date, taken: today(opt), bookings: filedSnapshot(e.bookings, quarterRange(quarter)) }, null, 1) + "\n")
+      }
+      const late = !kept && today(opt) > opt.date ? ` It was taken today, after the filing date: a booking changed in between is not named. Rebuild it from the books' history if you have it.` : ""
+      return console.log(`${e.config.name}: ${quarter} filed on ${opt.date}${Object.keys(figures).length ? ` (${Object.entries(figures).map(([k, v]) => `${k} ${v}`).join(", ")})` : ""}; its bookings ${kept ? "were kept before" : "are kept"} in ${path.relative(e.p.dir, snap)}.${late}`)
     }
     case "dashboard": {
       if (!opt.out) throw new Error("--out is required, e.g. --out books.html")

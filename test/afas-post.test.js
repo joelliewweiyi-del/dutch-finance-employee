@@ -1,12 +1,12 @@
-// AFAS must hold each entry once: a changed entry goes as a reversal plus the new version, and the log holds only what AFAS accepted.
+// AFAS must hold each entry once: a changed entry goes as a reversal plus the new version, a lost answer never posts twice, and the check counts AFAS against the ledger.
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
-import { buildJournal } from "../src/ledger.js"
-import { planPostings, sendPlan, readLog } from "../src/afas-post.js"
+import { buildJournal, trialBalance } from "../src/ledger.js"
+import { planPostings, sendPlan, readLog, vouchersInAfas, settlePending } from "../src/afas-post.js"
 import { compareWithAfas } from "../src/afas-check.js"
 import { afasClient } from "../src/afas-client.js"
 import { parseChart, proposeMapping } from "../src/afas-map.js"
@@ -17,106 +17,151 @@ const entity = (bookings, bank = []) => ({ config: { name: "V", start: "2026-07-
 const bk = (o) => ({ id: o.id, date: "2026-08-10", direction: "expense", counterparty: "Shop", total_cents: 12100, vat_cents: 2100, base_cents: 10000, vat_rate: 21, btw_type: "binnenland", status: "approved", documents: ["documents/x.pdf"], ...o })
 const pay = (o) => ({ account: IBAN, counterparty: "X", description: "", match_status: "missing", ...o })
 const tmpLog = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "afas-log-")), "posted.json")
+const voucher = (body) => body.FiEntryPar.Element.Objects.FiEntries.Element[0].Fields.BpNr
 
-// A fake AFAS that books what it gets, numbers each entry, and refuses on request.
-function fakeAfas({ refuse = () => false } = {}) {
+// A fake AFAS that books what it gets and numbers each entry; `refuse` answers an HTTP error, `lose` books and then loses the answer.
+function fakeAfas({ refuse = () => false, lose = () => false } = {}) {
   const booked = []
   let n = 100
   return {
     booked,
     async post(connector, body) {
-      if (refuse(body)) throw new Error("AFAS POST FiEntries: HTTP 500 (Periode is afgesloten)")
+      if (refuse(body)) throw Object.assign(new Error("AFAS POST FiEntries: HTTP 500 (Periode is afgesloten)"), { refused: true })
       const par = body.FiEntryPar.Element
       const no = ++n
       for (const l of par.Objects.FiEntries.Element) booked.push({ UnitId: par.Fields.UnId, Year: par.Fields.Year, Period: par.Fields.Peri, JournalId: par.Fields.JoCo, AccountNo: l.Fields.AcNr, AmtDebit: l.Fields.AmDe, AmtCredit: l.Fields.AmCr, VoucherNo: l.Fields.BpNr, EntryNo: no })
+      if (lose(body)) throw new Error("fetch failed: socket hang up")
       return { results: { FiEntryPar: { UnId: String(par.Fields.UnId), EnNo: String(no) } } }
+    },
+    async rows() {
+      return booked
     },
   }
 }
 
-async function postThrough(e, to, afas, log, file, client) {
+async function postThrough(e, to, afas, file, client) {
+  const log = readLog(file)
+  const held = await vouchersInAfas(client, afas.unit)
+  settlePending(log, held)
   const plan = planPostings(buildJournal(e, { to: `${to}-28` }), afas, log, { to })
-  return { plan, r: await sendPlan(plan, { client, file, log, unit: afas.unit }) }
+  return { plan, r: await sendPlan(plan, { client, file, log, unit: afas.unit, held }) }
 }
 
-test("posting twice sends nothing new; a changed entry goes as one reversal and one new entry; AFAS's net is the ledger's", async () => {
+const afasNet = (booked) => {
+  const t = {}
+  for (const b of booked) t[b.AccountNo] = (t[b.AccountNo] || 0) + Math.round(b.AmtDebit * 100) - Math.round(b.AmtCredit * 100)
+  return Object.fromEntries(Object.entries(t).filter(([, v]) => v))
+}
+const ledgerNet = (e, to) => {
+  const t = trialBalance(buildJournal(e, { to }).entries.filter((x) => !x.kind), { to })
+  return Object.fromEntries(Object.entries(t).map(([a, v]) => [a, v.debit - v.credit]).filter(([, v]) => v))
+}
+
+test("posting twice sends nothing new; a changed entry goes as a reversal and a new version; AFAS's totals equal the ledger's own", async () => {
   const file = tmpLog()
   const afas = fakeAfas()
   const bookings = [bk({ id: "b1" }), bk({ id: "b2", date: "2026-08-12" })]
   const bank = [pay({ id: "l1", date: "2026-08-20", amount_cents: -5000, counterparty: "UNKNOWN" })]
-  let log = readLog(file)
-  const first = await postThrough(entity(bookings, bank), "2026-08", AFAS, log, file, afas)
-  assert.deepEqual(first.plan.items.map((i) => i.kind), ["new", "new", "new"])
-  assert.equal(first.r.failed, null)
-  log = readLog(file)
-  assert.equal(Object.keys(log.entries).length, 3)
-  assert.equal(log.entries.b1.afas_entry, "101")
-
-  const again = planPostings(buildJournal(entity(bookings, bank), { to: "2026-08-28" }), AFAS, log, { to: "2026-08" })
-  assert.deepEqual([again.items.length, again.unchanged], [0, 3])
+  const first = await postThrough(entity(bookings, bank), "2026-08", AFAS, file, afas)
+  assert.deepEqual(first.plan.items.map((i) => `${i.kind} ${i.voucher}`), ["new b1", "new b2", "new l1"])
+  assert.equal(readLog(file).entries.b1.afas_entry, "101")
+  assert.equal(readLog(file).unit, 3, "the log knows its administration after a real send")
+  const again = await postThrough(entity(bookings, bank), "2026-08", AFAS, file, afas)
+  assert.deepEqual([again.plan.items.length, again.plan.unchanged], [0, 3])
 
   // The bank line's invoice arrives: the payment leaves Vraagposten, so its entry changes.
   const invoice = bk({ id: "b3", date: "2026-08-19", total_cents: 5000, vat_cents: 0, base_cents: 5000, btw_type: "geen", vat_rate: null, counterparty: "UNKNOWN" })
-  const matched = [{ ...bank[0], match_status: "matched", booking_id: "b3" }]
-  const second = await postThrough(entity([...bookings, invoice], matched), "2026-08", AFAS, log, file, afas)
-  assert.deepEqual(second.plan.items.map((i) => `${i.kind} ${i.id}`), ["reversal l1", "new b3", "new l1"])
-  const rev = second.plan.items[0].lines
-  assert.ok(rev.every((l) => l.BpNr === "Rl1" && /^Correctie: /.test(l.Ds)))
-  log = readLog(file)
-  const byAccount = {}
-  for (const b of afas.booked) byAccount[b.AccountNo] = Math.round(((byAccount[b.AccountNo] || 0) + b.AmtDebit * 100 - b.AmtCredit * 100))
-  assert.equal(byAccount["1900"], 0, "Vraagposten back to zero in AFAS")
-  assert.deepEqual(compareWithAfas(log, afas.booked).differences, [])
+  const later = entity([...bookings, invoice], [{ ...bank[0], match_status: "matched", booking_id: "b3" }])
+  const second = await postThrough(later, "2026-08", AFAS, file, afas)
+  assert.deepEqual(second.plan.items.map((i) => `${i.kind} ${i.voucher}`), ["reversal Rl1", "new b3", "new l1~2"])
+  assert.ok(second.plan.items[0].lines.every((l) => /^Correctie: /.test(l.Ds)))
+  assert.deepEqual(afasNet(afas.booked), ledgerNet(later, "2026-08-28"), "AFAS holds the ledger, counted from AFAS's lines")
+  assert.equal(afasNet(afas.booked)["1900"], undefined, "Vraagposten back to zero")
 })
 
-test("an entry that leaves the ledger is reversed; a refusal half way leaves the log equal to what AFAS holds, and a rerun goes on", async () => {
+test("an answer lost after AFAS booked is settled from AFAS on the next run, never posted twice; one AFAS never booked is planned again", async () => {
+  const file = tmpLog()
+  const e = entity([bk({ id: "b1" }), bk({ id: "b2", date: "2026-08-11" })])
+  const shaky = fakeAfas({ lose: (body) => voucher(body) === "b1" })
+  const r = await postThrough(e, "2026-08", AFAS, file, shaky)
+  assert.equal(r.r.failed.unknown, true)
+  assert.match(r.r.failed.error, /whether it booked voucher b1 is unknown/)
+  assert.equal(readLog(file).pending.voucher, "b1")
+  const calls = []
+  const watching = { rows: shaky.rows, post: async (c, body) => (calls.push(voucher(body)), shaky.post(c, body)) }
+  await postThrough(e, "2026-08", AFAS, file, watching)
+  assert.deepEqual(calls, ["b2"], "b1 is in AFAS: settled, not sent again")
+  assert.equal(readLog(file).pending, null)
+  assert.ok(readLog(file).entries.b1)
+  assert.deepEqual(afasNet(shaky.booked), ledgerNet(e, "2026-08-28"))
+
+  const file2 = tmpLog()
+  const down = { rows: async () => [], post: async () => Promise.reject(new Error("fetch failed: ETIMEDOUT")) }
+  await postThrough(entity([bk({ id: "b9" })]), "2026-08", AFAS, file2, down)
+  const log2 = readLog(file2)
+  assert.deepEqual(settlePending(log2, new Set()), { voucher: "b9", booked: false })
+  assert.equal(log2.entries.b9, undefined)
+})
+
+test("a refusal half way leaves the log equal to AFAS; a reversal that went through is not repeated, and versions are never reused", async () => {
   const file = tmpLog()
   const afas = fakeAfas()
-  let log = readLog(file)
-  await postThrough(entity([bk({ id: "b1" }), bk({ id: "b2" })]), "2026-08", AFAS, log, file, afas)
-  log = readLog(file)
-  const gone = planPostings(buildJournal(entity([bk({ id: "b1" })]), { to: "2026-08-28" }), AFAS, log, { to: "2026-08" })
-  assert.deepEqual(gone.items.map((i) => `${i.kind} ${i.id} ${Boolean(i.gone)}`), ["reversal b2 true"])
+  await postThrough(entity([bk({ id: "b1" })]), "2026-08", AFAS, file, afas)
+  // b1 changes; AFAS takes the reversal and refuses the new version.
+  const changed = entity([bk({ id: "b1", total_cents: 24200, vat_cents: 4200, base_cents: 20000 })])
+  const picky = { rows: afas.rows, post: async (c, body) => (voucher(body) === "b1~2" ? Promise.reject(Object.assign(new Error("HTTP 500 (Grootboekrekening bestaat niet)"), { refused: true })) : afas.post(c, body)) }
+  const r = await postThrough(changed, "2026-08", AFAS, file, picky)
+  assert.deepEqual(r.r.sent.map((s) => s.voucher), ["Rb1"])
+  assert.equal(r.r.failed.unknown, false)
+  assert.equal(readLog(file).pending, null)
+  const next = await postThrough(changed, "2026-08", AFAS, file, afas)
+  assert.deepEqual(next.plan.items.map((i) => `${i.kind} ${i.voucher}`), ["new b1~2"], "no second reversal; version 2 again, never b1 itself")
+  assert.deepEqual(afasNet(afas.booked), ledgerNet(changed, "2026-08-28"))
+})
 
-  const shaky = fakeAfas({ refuse: (body) => body.FiEntryPar.Element.Objects.FiEntries.Element[0].Fields.BpNr === "b4" })
-  const file2 = tmpLog()
-  let log2 = readLog(file2)
-  const r = await postThrough(entity([bk({ id: "b3" }), bk({ id: "b4", date: "2026-08-11" }), bk({ id: "b5", date: "2026-08-12" })]), "2026-08", AFAS, log2, file2, shaky)
-  assert.deepEqual(r.r.sent.map((s) => s.id), ["b3"])
-  assert.match(r.r.failed.error, /Periode is afgesloten/)
-  log2 = readLog(file2)
-  assert.deepEqual(Object.keys(log2.entries), ["b3"])
-  assert.deepEqual(compareWithAfas(log2, shaky.booked).differences, [])
-  const rerun = await postThrough(entity([bk({ id: "b3" }), bk({ id: "b4", date: "2026-08-11" }), bk({ id: "b5", date: "2026-08-12" })]), "2026-08", AFAS, log2, file2, fakeAfas())
-  assert.deepEqual(rerun.plan.items.map((i) => i.id), ["b4", "b5"])
+test("a log that is missing while AFAS holds the vouchers stops the send; an entry that leaves the ledger is reversed only in the months planned", async () => {
+  const file = tmpLog()
+  const afas = fakeAfas()
+  await postThrough(entity([bk({ id: "b1" }), bk({ id: "b2", date: "2026-09-02" })]), "2026-09", AFAS, file, afas)
+  await assert.rejects(postThrough(entity([bk({ id: "b1" })]), "2026-08", AFAS, tmpLog(), afas), /AFAS already holds voucher\(s\) b1 that the log does not.*restore it from git/)
+  const aug = planPostings(buildJournal(entity([]), { to: "2026-08-28" }), AFAS, readLog(file), { to: "2026-08" })
+  assert.deepEqual(aug.items.map((i) => `${i.kind} ${i.voucher} ${Boolean(i.gone)}`), ["reversal Rb1 true"], "b2 is in September, outside this plan")
+})
+
+test("a closed period moves a reversal and its new version to the first open month, keeping the document date; new text alone does not repost", async () => {
+  const file = tmpLog()
+  await postThrough(entity([bk({ id: "b1" })]), "2026-08", AFAS, file, fakeAfas())
+  const plan = planPostings(buildJournal(entity([bk({ id: "b1", total_cents: 24200, vat_cents: 4200, base_cents: 20000 })]), { to: "2026-10-28" }), { ...AFAS, closed_through: "2026-09" }, readLog(file), { to: "2026-10" })
+  assert.deepEqual(plan.items.map((i) => [i.voucher, i.on, i.body.FiEntryPar.Element.Fields.Peri, i.lines[0].BpDa]), [["Rb1", "2026-10-01", 10, "2026-08-10"], ["b1~2", "2026-10-01", 10, "2026-08-10"]])
+  const textOnly = planPostings(buildJournal(entity([bk({ id: "b1", counterparty: "Shop B.V." })]), { to: "2026-08-28" }), AFAS, readLog(file), { to: "2026-08" })
+  assert.deepEqual([textOnly.items.length, textOnly.unchanged], [0, 1])
 })
 
 test("a month with an untyped entry waits, with every month after it; a missing VAT code sends nothing; another administration's log is refused", async () => {
   const e = entity([bk({ id: "b1" }), bk({ id: "b2", date: "2026-09-03", btw_type: "", counterparty: "Railway" }), bk({ id: "b3", date: "2026-10-03" })])
   const plan = planPostings(buildJournal(e, { to: "2026-10-28" }), AFAS, readLog(tmpLog()), { to: "2026-10" })
   assert.deepEqual(plan.items.map((i) => i.id), ["b1"])
-  assert.equal(plan.waiting.from, "2026-09")
-  assert.equal(plan.waiting.count, 2)
+  assert.deepEqual([plan.waiting.from, plan.waiting.count], ["2026-09", 2])
   assert.match(plan.waiting.untyped[0], /Railway/)
   const noCode = planPostings(buildJournal(entity([bk({ id: "b1" })]), { to: "2026-08-28" }), { unit: 3 }, readLog(tmpLog()), { to: "2026-08" })
-  await assert.rejects(sendPlan(noCode, { client: fakeAfas(), file: tmpLog(), log: readLog(tmpLog()), unit: 3 }), /nothing sent: no AFAS VAT code/)
+  await assert.rejects(sendPlan(noCode, { client: fakeAfas(), file: tmpLog(), log: readLog(tmpLog()), unit: 3, held: new Set() }), /nothing sent: no AFAS VAT code/)
   assert.throws(() => planPostings(buildJournal(e, { to: "2026-08-28" }), AFAS, { unit: 7, entries: {}, history: [] }, { to: "2026-08" }), /log is for AFAS administration 7/)
 })
 
-test("the check names a difference by period and account, and lists what others booked", () => {
-  const log = { unit: 3, entries: { b1: { date: "2026-08-10", journal: "inkoop", lines: [{ BpNr: "b1", AcNr: "4999", AmDe: 100, AmCr: 0 }, { BpNr: "b1", AcNr: "1600", AmDe: 0, AmCr: 100 }] } }, history: [] }
-  const rows = [
-    { Year: 2026, Period: 8, JournalId: "10", AccountNo: "4999", AmtDebit: 90, AmtCredit: 0, VoucherNo: "b1" },
-    { Year: 2026, Period: 8, JournalId: "10", AccountNo: "1600", AmtDebit: 0, AmtCredit: 90, VoucherNo: "b1" },
-    { Year: 2026, Period: 9, JournalId: "98", AccountNo: "4700", AmtDebit: 12.5, AmtCredit: 0, VoucherNo: "AFS-9" },
-  ]
-  const r = compareWithAfas(log, rows)
-  assert.deepEqual(r.differences, [{ key: "2026-08 1600", posted: -10000, afas: -9000 }, { key: "2026-08 4999", posted: 10000, afas: 9000 }])
-  assert.deepEqual(r.outside, [{ key: "journal 98 2026-09 4700", cents: 1250 }])
-  assert.match(compareWithAfas(log, rows.slice(2)).note, /no AFAS line carries a voucher number/)
+test("the check counts AFAS against the ledger itself: a short posting, a double posting with no log, and others' lines all show", () => {
+  const j = buildJournal(entity([bk({ id: "b1" })]), { to: "2026-08-31" })
+  const row = (o) => ({ Year: 2026, Period: 8, JournalId: "10", AmtDebit: 0, AmtCredit: 0, ...o })
+  const rows = [row({ AccountNo: "4999", AmtDebit: 90, VoucherNo: "b1" }), row({ AccountNo: "1520", AmtDebit: 21, VoucherNo: "b1" }), row({ AccountNo: "1600", AmtCredit: 111, VoucherNo: "b1" }), row({ Period: 9, JournalId: "98", AccountNo: "4700", AmtDebit: 12.5, VoucherNo: "AFS-9" })]
+  const r = compareWithAfas(j, AFAS, rows, { to: "2026-09" })
+  assert.deepEqual(r.differences, [{ account: "1600", ledger: -12100, afas: -11100 }, { account: "4999", ledger: 10000, afas: 9000 }])
+  assert.deepEqual(r.outside, [{ key: "journal 98 account 4700", cents: 1250 }])
+  const right = rows.slice(0, 3).map((x) => ({ ...x, AmtDebit: x.AccountNo === "4999" ? 100 : x.AmtDebit, AmtCredit: x.AccountNo === "1600" ? 121 : x.AmtCredit }))
+  assert.deepEqual(compareWithAfas(j, AFAS, right, { to: "2026-08" }).differences, [])
+  assert.deepEqual(compareWithAfas(j, AFAS, [...right, ...right.map((x) => ({ ...x, VoucherNo: "b1~2" }))], { to: "2026-08" }).differences.map((d) => [d.account, d.afas / d.ledger]), [["1520", 2], ["1600", 2], ["4999", 2]], "posted twice shows, with no log at all")
+  assert.match(compareWithAfas(j, AFAS, rows.slice(3), { to: "2026-09" }).note, /no AFAS line carries a voucher number/)
 })
 
-test("the client sends AFAS's token header, pages through a GetConnector, and an error says what to do", async () => {
+test("the client sends AFAS's token header, pages in a stable order, and tells a refusal from a lost answer", async () => {
   assert.throws(() => afasClient({ env: "", token: "" }), /FM_AFAS_ENV .*FM_AFAS_TOKEN .*1Password/)
   const calls = []
   const pages = [Array.from({ length: 1000 }, (_, i) => ({ i })), [{ i: 1000 }]]
@@ -125,11 +170,15 @@ test("the client sends AFAS's token header, pages through a GetConnector, and an
     if (opts.method === "POST") return { ok: false, status: 500, json: async () => ({ externalMessage: "Grootboekrekening 4999 bestaat niet" }) }
     return { ok: true, json: async () => ({ rows: pages.shift() }) }
   } })
-  const rows = await c.rows("Profit_Transactions_Allocated", { UnitId: 3 })
+  const rows = await c.rows("Profit_Transactions_Allocated", { UnitId: 3 }, { orderBy: ["EntryNo", "SeqNo"] })
   assert.equal(rows.length, 1001)
-  assert.match(calls[0].url, /^https:\/\/12345\.rest\.afas\.online\/profitrestservices\/connectors\/Profit_Transactions_Allocated\?filterfieldids=UnitId&filtervalues=3&operatortypes=1&skip=0&take=1000$/)
+  assert.equal(calls[0].url, "https://12345.rest.afas.online/profitrestservices/connectors/Profit_Transactions_Allocated?filterfieldids=UnitId&filtervalues=3&operatortypes=1&orderbyfieldids=EntryNo,SeqNo&skip=0&take=1000")
   assert.equal(calls[0].opts.headers.Authorization, `AfasToken ${Buffer.from("<token><version>1</version><data>x</data></token>").toString("base64")}`)
-  await assert.rejects(c.post("FiEntries", {}), /HTTP 500 \(Grootboekrekening 4999 bestaat niet\); AFAS refused it/)
+  await assert.rejects(c.post("FiEntries", {}), (err) => err.refused === true && /HTTP 500 \(Grootboekrekening 4999 bestaat niet\); AFAS refused it/.test(err.message))
+  const gone = afasClient({ env: "1", token: "t", fetchImpl: async () => Promise.reject(new Error("fetch failed")) })
+  await assert.rejects(gone.post("FiEntries", {}), (err) => !err.refused)
+  const empty = afasClient({ env: "1", token: "t", fetchImpl: async () => ({ ok: true, status: 201, json: async () => { throw new SyntaxError("Unexpected end of JSON input") } }) })
+  assert.deepEqual(await empty.post("FiEntries", {}), {}, "201 with an empty body is booked, not an error")
 })
 
 test("the mapping proposes by equal name or one keyword hit, leaves the rest open, and never takes a number on its own", () => {
@@ -144,7 +193,7 @@ test("the mapping proposes by equal name or one keyword hit, leaves the rest ope
   assert.throws(() => parseChart("Rekening;Naam\n"), /no rows that start with an account number/)
 })
 
-test("fm afas post without --send writes the payloads and sends nothing; --send without a token stops before any call", () => {
+test("fm afas post without --send shows the plan and its problems and sends nothing; --send without a token stops before any call", () => {
   const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "afas-cli-")), "co")
   fs.cpSync(path.resolve("examples/quickstart/studio"), dir, { recursive: true })
   assert.equal(spawnSync("node", ["bin/fm.js", "run", dir, "--today", "2026-10-15"], { encoding: "utf8" }).status, 0)
@@ -152,16 +201,12 @@ test("fm afas post without --send writes the payloads and sends nothing; --send 
   const run = (...a) => spawnSync("node", ["bin/fm.js", "afas", "post", dir, "--to", "2026-09", ...a], { encoding: "utf8", env: { ...process.env, FM_AFAS_ENV: "", FM_AFAS_TOKEN: "" } })
   fs.writeFileSync(path.join(dir, "entity.json"), JSON.stringify({ ...cfg, ledger: { afas: { unit: 3 } } }))
   const probe = run()
-  assert.notEqual(probe.status, 0)
-  assert.ok(!fs.existsSync(path.join(dir, "afas", "outbox")), "no payloads without VAT codes")
-  const codes = Object.fromEntries([...probe.stderr.matchAll(/no AFAS VAT code for "([^"]+)"/g)].map((m, i) => [m[1], String(i + 1)]))
-  fs.writeFileSync(path.join(dir, "entity.json"), JSON.stringify({ ...cfg, ledger: { afas: { unit: 3, vat: codes } } }))
-  const dry = run()
-  assert.equal(dry.status, 0, dry.stderr)
-  assert.match(dry.stdout, /through 2026-09: \d+ to post, 0 reversal\(s\), 0 already in AFAS/)
-  assert.match(dry.stdout, /Nothing sent/)
-  assert.ok(fs.readdirSync(path.join(dir, "afas", "outbox")).length > 0)
-  assert.ok(!fs.existsSync(path.join(dir, "afas", "posted.json")))
+  assert.equal(probe.status, 0, probe.stderr)
+  assert.match(probe.stdout, /through 2026-09: \d+ to post/)
+  assert.match(probe.stdout, /cannot be sent yet: no AFAS VAT code for/)
+  const preview = JSON.parse(fs.readFileSync(path.join(dir, "afas", "preview.json"), "utf8"))
+  assert.match(preview.note, /never import this file into AFAS by hand/)
+  assert.ok(preview.items.length > 0)
   const send = run("--send")
   assert.notEqual(send.status, 0)
   assert.match(send.stderr, /FM_AFAS_ENV .*not set/)

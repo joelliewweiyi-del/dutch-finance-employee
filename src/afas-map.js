@@ -22,7 +22,7 @@ const KEYWORDS = {
   "4410": ["administratie", "accountant"],
   "4500": ["bankkosten"],
   "4600": ["belastingen"],
-  "4700": ["uitbesteed", "derden"],
+  "4700": ["uitbesteedwerk", "uitbesteding"],
   "4800": ["afschrijving"],
   "4900": ["koersverschil"],
   "4910": ["afrondingsverschil", "betalingsverschil"],
