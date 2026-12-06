@@ -135,7 +135,7 @@ export function buildJournal(e, { to }) {
       if (!b.btw_type) flag(`type:${b.id}`, `${b.date} ${b.counterparty} ${formatEUR(total)}: a sale with no BTW type, so no BTW is owed on it, here or in the return, until it has one.`)
       lines.push(line("1300", total), line(acc, -(total - out), { btw }), ...(out ? [line("1500", -out, { btw })] : []))
     }
-    entries.push({ id: b.id, date: b.date, journal: b.direction === "expense" ? "inkoop" : "verkoop", source: b.id, description: `${b.counterparty}${b.description ? `: ${b.description}` : ""}`, invoice: b.invoice_number || "", lines })
+    entries.push({ id: b.id, date: b.date, journal: b.direction === "expense" ? "inkoop" : "verkoop", source: b.id, description: `${b.counterparty}${b.description ? `: ${b.description}` : ""}`, invoice: b.invoice_number || "", documents: b.documents || [], lines })
   }
 
   for (const l of e.bank) {
@@ -147,7 +147,8 @@ export function buildJournal(e, { to }) {
     if (l.match_status === "matched" && b) {
       const party = b.direction === "income" ? "1300" : b.paid_by || claimOf(b, claimPattern) ? "1700" : "1600"
       const settled = b.direction === "expense" ? b.total_cents : -b.total_cents
-      lines.push(line(party, settled))
+      // The purchase it settles, so AFAS can clear that invoice's open item at the creditor (afas.js).
+      lines.push(line(party, settled, party === "1600" ? { settling: b.id } : {}))
       const diff = -a - settled
       if (diff) {
         lines.push(line("4900", diff))

@@ -1,0 +1,375 @@
+{
+ "source": "AFAS OpenAPI 'Dossiers en bijlagen en workflows', components.schemas.KnSubject_POST, https://raw.githubusercontent.com/AFASSoftware/OASContent/main/OpenApiSpecs/profit/en/Dossiers%20en%20bijlagen%20en%20workflows.json (fetched 6 Dec 2026)",
+ "subject": {
+  "required": [
+   "SbId",
+   "StId",
+   "Ds"
+  ],
+  "properties": {
+   "SbId": {
+    "type": "integer"
+   },
+   "StId": {
+    "type": "integer"
+   },
+   "Ds": {
+    "type": "string",
+    "maxLength": 255
+   },
+   "SbTx": {
+    "type": "string",
+    "format": "byte"
+   },
+   "Da": {
+    "type": "string",
+    "format": "date-time"
+   },
+   "UsId": {
+    "type": "string",
+    "maxLength": 80
+   },
+   "EmId": {
+    "type": "string",
+    "maxLength": 80
+   },
+   "SbHi": {
+    "type": "integer"
+   },
+   "SaId": {
+    "type": "string",
+    "maxLength": 5
+   },
+   "ViPr": {
+    "type": "string",
+    "maxLength": 20,
+    "enum": [
+     "H",
+     "N",
+     "L"
+    ]
+   },
+   "ScId": {
+    "type": "string",
+    "maxLength": 5
+   },
+   "DtFr": {
+    "type": "string",
+    "format": "date-time"
+   },
+   "DtTo": {
+    "type": "string",
+    "format": "date-time"
+   },
+   "St": {
+    "type": "boolean"
+   },
+   "DtSt": {
+    "type": "string",
+    "format": "date-time"
+   },
+   "FeCo": {
+    "type": "integer"
+   },
+   "FvF1": {
+    "type": "integer"
+   },
+   "FvF2": {
+    "type": "integer"
+   },
+   "FvF3": {
+    "type": "integer"
+   },
+   "SbBl": {
+    "type": "boolean"
+   },
+   "SbPa": {
+    "type": "string",
+    "maxLength": 255
+   },
+   "FileId": {
+    "type": "string",
+    "maxLength": 32
+   },
+   "FileTrans": {
+    "type": "boolean"
+   },
+   "FileStream": {
+    "type": "string",
+    "format": "byte"
+   },
+   "MarkOpened": {
+    "type": "boolean"
+   },
+   "ProfileId": {
+    "type": "integer"
+   },
+   "SubjectHandler": {
+    "type": "string",
+    "maxLength": 38,
+    "format": "uuid"
+   }
+  }
+ },
+ "link": {
+  "required": [
+   "SbId"
+  ],
+  "properties": {
+   "SbId": {
+    "type": "integer"
+   },
+   "DoCRM": {
+    "type": "boolean"
+   },
+   "ToBC": {
+    "type": "boolean"
+   },
+   "ToEm": {
+    "type": "boolean"
+   },
+   "ToSR": {
+    "type": "boolean"
+   },
+   "ToPR": {
+    "type": "boolean"
+   },
+   "ToCl": {
+    "type": "boolean"
+   },
+   "ToCV": {
+    "type": "boolean"
+   },
+   "ToEr": {
+    "type": "boolean"
+   },
+   "ToAp": {
+    "type": "boolean"
+   },
+   "ToOb": {
+    "type": "boolean"
+   },
+   "SfTp": {
+    "type": "string",
+    "enum": [
+     "1",
+     "2",
+     "3",
+     "4",
+     "8",
+     "9",
+     "10",
+     "11",
+     "17",
+     "66"
+    ]
+   },
+   "SfId": {
+    "type": "string",
+    "maxLength": 50
+   },
+   "BcId": {
+    "type": "string",
+    "maxLength": 15
+   },
+   "CdId": {
+    "type": "integer"
+   },
+   "SiUn": {
+    "type": "integer"
+   },
+   "SiTp": {
+    "type": "integer"
+   },
+   "SiId": {
+    "type": "string",
+    "maxLength": 12
+   },
+   "PiUn": {
+    "type": "integer"
+   },
+   "PiTp": {
+    "type": "integer"
+   },
+   "PiId": {
+    "type": "string",
+    "maxLength": 12
+   },
+   "FiYe": {
+    "type": "integer"
+   },
+   "PjId": {
+    "type": "string",
+    "maxLength": 15
+   },
+   "CaId": {
+    "type": "integer"
+   },
+   "FaSn": {
+    "type": "integer"
+   },
+   "QuId": {
+    "type": "string",
+    "maxLength": 21
+   },
+   "SjId": {
+    "type": "integer"
+   },
+   "SuNr": {
+    "type": "integer"
+   },
+   "DvSn": {
+    "type": "integer"
+   },
+   "VaIt": {
+    "type": "string",
+    "maxLength": 20,
+    "enum": [
+     "Wtp",
+     "Pid",
+     "Dgh",
+     "Dim",
+     "Itm",
+     "Txt",
+     "Sub",
+     "Sur",
+     "Cst",
+     "Cmp",
+     "Crs"
+    ]
+   },
+   "BiId": {
+    "type": "string",
+    "maxLength": 40
+   },
+   "CrId": {
+    "type": "integer"
+   },
+   "AbId": {
+    "type": "integer"
+   },
+   "FoSn": {
+    "type": "integer"
+   },
+   "CoNo": {
+    "type": "string",
+    "maxLength": 16
+   },
+   "CcSn": {
+    "type": "integer"
+   },
+   "Ou": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "PlId": {
+    "type": "integer"
+   },
+   "Por": {
+    "type": "string",
+    "maxLength": 12
+   },
+   "Squ": {
+    "type": "string",
+    "maxLength": 12
+   },
+   "Sor": {
+    "type": "string",
+    "maxLength": 12
+   },
+   "Pqu": {
+    "type": "string",
+    "maxLength": 12
+   },
+   "LoId": {
+    "type": "string",
+    "maxLength": 25
+   },
+   "DcId": {
+    "type": "string",
+    "maxLength": 16
+   },
+   "PcId": {
+    "type": "string",
+    "maxLength": 12
+   },
+   "PAId": {
+    "type": "string",
+    "maxLength": 15
+   },
+   "OrNu": {
+    "type": "string",
+    "maxLength": 12
+   },
+   "GoRe": {
+    "type": "string",
+    "maxLength": 12
+   },
+   "Seri": {
+    "type": "string",
+    "maxLength": 100
+   },
+   "Batc": {
+    "type": "string",
+    "maxLength": 100
+   },
+   "ApId": {
+    "type": "integer"
+   },
+   "OlNu": {
+    "type": "string",
+    "maxLength": 12
+   },
+   "UnSc": {
+    "type": "integer"
+   },
+   "ScId": {
+    "type": "string",
+    "maxLength": 6
+   },
+   "SeId": {
+    "type": "integer"
+   },
+   "PnId": {
+    "type": "integer"
+   },
+   "CfId": {
+    "type": "integer"
+   },
+   "CfRI": {
+    "type": "integer"
+   },
+   "CfMI": {
+    "type": "string",
+    "maxLength": 14
+   },
+   "Year": {
+    "type": "integer"
+   },
+   "RlId": {
+    "type": "string",
+    "maxLength": 25
+   },
+   "ObId": {
+    "type": "integer"
+   }
+  }
+ },
+ "attachment": {
+  "required": [],
+  "properties": {
+   "FileName": {
+    "type": "string",
+    "maxLength": 255
+   },
+   "FileId": {
+    "type": "string",
+    "maxLength": 32
+   },
+   "FileStream": {
+    "type": "string",
+    "format": "byte"
+   }
+  }
+ }
+}

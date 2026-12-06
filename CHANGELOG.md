@@ -9,6 +9,11 @@ All notable changes. Dates are when the version was cut.
   AFAS, never posted twice; a month with an untyped entry waits. `fm afas check` compares AFAS with
   the ledger per account; `fm afas map` proposes the account mapping from AFAS's chart export. See
   docs/ledger.md.
+- `ledger.afas.creditor`: purchases post to one pilot creditor (`VaAs` 3) under our own invoice
+  number, and their bank payments clear the open item. `ledger.afas.attachments`: `fm afas post --send`
+  checks every invoice PDF first, then uploads each once as a dossier item (`KnSubject`) on its
+  invoice, with a log that survives a lost answer; `--no-attachments` posts without. `fm afas check`
+  reports missing documents. See docs/ledger.md.
 - `fm journal --afas` is removed: `fm afas post` is the one path to AFAS, and it keeps the log.
 - The ledger page checks two second sources: Qonto's own account balance (fetched by the daily run)
   and the filed return (`fm filed … --5a --5b --5c`), naming the bookings changed since filing.

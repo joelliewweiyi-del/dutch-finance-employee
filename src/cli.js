@@ -24,14 +24,14 @@ const HELP = `fm — Dutch BTW bookkeeping from bank statements and invoices
   fm report <dir> --quarter 2026-Q3 [--out file] [--lang en]   reports are Dutch unless entity.json has "lang": "en"
   fm watch <dir> [--today YYYY-MM-DD]
   fm journal <dir> [--from YYYY-MM-DD] [--to YYYY-MM-DD]
-                                 the double-entry ledger: balance sheet, profit and loss, trial balance,
-                                 checks; with --afas also the AFAS FiEntries payloads as files (nothing is sent)
+                                 the double-entry ledger: balance sheet, profit and loss, trial balance, checks
   fm run <dir> [--today YYYY-MM-DD]   import the inbox, classify, match, write reports, watch
   fm approve <dir> "<match>"...  approve the rules with this match text (you checked them)
   fm filed <dir> 2026-Q3 --date YYYY-MM-DD [--5a N --5b N --5c N]   record that a return is filed, with its
                                  figures in whole euros; its bookings are kept to name what changes later
-  fm afas post <dir> --to YYYY-MM [--send]   plan (and with --send post) the ledger to AFAS through that month;
-                                 a changed entry goes as a reversal plus the new version; log in afas/posted.json
+  fm afas post <dir> --to YYYY-MM [--send] [--no-attachments]   plan (and with --send post) the ledger to AFAS
+                                 through that month; a changed entry goes as a reversal plus the new version; with
+                                 ledger.afas.attachments the invoice PDFs go along as dossier items; log in afas/posted.json
   fm afas check <dir> --to YYYY-MM   AFAS's lines against the ledger, per account through that month
   fm afas map <dir> <chart.csv>  propose the AFAS account for each ledger account, from AFAS's chart export
   fm dismiss <dir> <key>...      silence a message you checked (the key is in the run output)
@@ -243,12 +243,14 @@ async function afasCommand(sub, dir, file, opt) {
   const eur = (n) => n.toFixed(2)
   if (sub === "post") {
     const { planPostings, sendPlan, readLog, writeLog, logPath, vouchersInAfas, settlePending } = await import("./afas-post.js")
+    const { preflightAttachments, sendAttachments, settlePendingAttachment, subjectsWith } = await import("./afas-docs.js")
     const end = monthEnd(opt.to)
     const { e } = refresh(dir)
     const afas = e.config.ledger?.afas || {}
     const j = buildJournal(e, { to: end })
     const file = logPath(e)
     const log = readLog(file)
+    const attach = Boolean(afas.attachments) && !opt["no-attachments"]
     let client = null
     let held = null
     if (opt.send) {
@@ -261,22 +263,48 @@ async function afasCommand(sub, dir, file, opt) {
         writeLog(file, log)
         console.log(`the unanswered call for voucher ${settled.voucher}: AFAS ${settled.booked ? "holds it, so it is in the log now" : "does not hold it, so it is planned again"}`)
       }
-    } else if (log.pending) console.log(`the call for voucher ${log.pending.voucher} has no answer yet; --send looks it up in AFAS first`)
+      if (attach && log.pending_attachment) {
+        const s = settlePendingAttachment(log, await subjectsWith(client, log.pending_attachment.tag))
+        writeLog(file, log)
+        console.log(`the unanswered upload ${s.tag} of ${s.document}: AFAS ${s.saved ? "holds it, so it is in the log now" : "does not hold it, so it is planned again"}`)
+      }
+    } else {
+      if (log.pending) console.log(`the call for voucher ${log.pending.voucher} has no answer yet; --send looks it up in AFAS first`)
+      if (log.pending_attachment) console.log(`the upload ${log.pending_attachment.tag} has no answer yet; --send looks it up in AFAS first`)
+    }
     const plan = planPostings(j, afas, log, { to: opt.to })
+    // Before any call: a missing or bad file stops the send, not half of it.
+    const docs = attach ? preflightAttachments(j, afas, log, { to: opt.to, dir: e.p.dir, plan }) : null
     const preview = path.join(e.p.dir, "afas", "preview.json")
     fs.mkdirSync(path.dirname(preview), { recursive: true })
-    fs.writeFileSync(preview, JSON.stringify({ note: "a preview: never import this file into AFAS by hand; fm afas post --send posts and keeps the log", through: opt.to, items: plan.items.map((i) => ({ kind: i.kind, voucher: i.voucher, on: i.on, body: i.body })) }, null, 1) + "\n")
+    const docsPreview = docs && { items: docs.items.map(({ filePath, description, ...a }) => a), problems: docs.problems, without_documents: docs.withoutDocuments }
+    fs.writeFileSync(preview, JSON.stringify({ note: "a preview: never import this file into AFAS by hand; fm afas post --send posts and keeps the log", through: opt.to, items: plan.items.map((i) => ({ kind: i.kind, voucher: i.voucher, on: i.on, body: i.body })), attachments: docsPreview }, null, 1) + "\n")
     const count = (k) => plan.items.filter((i) => i.kind === k).length
     console.log(`${e.config.name}: through ${opt.to}: ${count("new")} to post, ${count("reversal")} reversal(s), ${plan.unchanged} unchanged since the log. Preview in ${preview}`)
     for (const i of plan.items) console.log(`  ${i.kind === "new" ? "+" : "-"} ${i.on}${i.on !== i.date ? ` (dated ${i.date}; its period is closed)` : ""} ${i.journal} ${i.voucher}${i.gone ? " (left the ledger)" : ""} ${eur(i.lines.reduce((s, l) => s + l.AmDe, 0))}`)
     if (plan.waiting) console.log(`waiting: ${plan.waiting.count} item(s) from ${plan.waiting.from} on, because these have no BTW type:\n${plan.waiting.untyped.map((t) => `  ${t}`).join("\n")}`)
     if (plan.problems.length) console.log(`cannot be sent yet: ${plan.problems.join("; ")}. Add the codes to entity.json "ledger.afas".`)
+    if (docs) {
+      console.log(`${docs.items.length} document(s) to upload as dossier items on their creditor invoice`)
+      for (const a of docs.items) console.log(`  ^ ${a.voucher} invoice ${a.invoice_id} ${a.document} (${a.bytes} bytes)`)
+      if (docs.withoutDocuments.length) console.log(`no document in the folder for ${docs.withoutDocuments.length} creditor invoice(s), so AFAS gets none for them:\n${docs.withoutDocuments.map((t) => `  ${t}`).join("\n")}`)
+      if (docs.problems.length) console.log(`documents that cannot be sent:\n${docs.problems.map((t) => `  ${t}`).join("\n")}`)
+    } else if (afas.attachments) console.log("--no-attachments: no document goes to AFAS on this run; a later run without it uploads them")
     if (!opt.send) return console.log("Nothing sent. Run again with --send to post.")
+    if (docs?.problems.length) throw new Error(`nothing sent: ${docs.problems.length} document(s) cannot be sent (listed above). Restore or fix them, or pass --no-attachments to post without PDFs.`)
     const r = await sendPlan(plan, { client, file, log, unit: afas.unit, held })
     console.log(`sent ${r.sent.length} of ${plan.items.length}; the log is ${file}`)
     if (r.failed) {
       process.exitCode = 1
-      console.log(`stopped at ${r.failed.item.kind} ${r.failed.item.voucher}: ${r.failed.error}${r.failed.unknown ? "" : ". What was sent before it is in the log; run again after the fix and it goes on from there."}`)
+      // Documents wait: the next --send posts the rest and then uploads every document still missing.
+      return console.log(`stopped at ${r.failed.item.kind} ${r.failed.item.voucher}: ${r.failed.error}${r.failed.unknown ? "" : ". What was sent before it is in the log; run again after the fix and it goes on from there."}${docs?.items.length ? " No document was uploaded on this run." : ""}`)
+    }
+    if (!docs) return
+    const u = await sendAttachments(docs, { client, file, log, afas })
+    console.log(`uploaded ${u.sent.length} of ${docs.items.length} document(s)${u.skipped.length ? `; ${u.skipped.length} wait for their invoice to be posted` : ""}`)
+    if (u.failed) {
+      process.exitCode = 1
+      console.log(`stopped at ${u.failed.item.voucher} ${u.failed.item.document}: ${u.failed.error}${u.failed.unknown ? "" : ". The entries are posted and logged; run again after the fix and only the documents go."}`)
     }
     return
   }
@@ -295,7 +323,13 @@ async function afasCommand(sub, dir, file, opt) {
     if (r.differences.length) console.log("a difference is either not posted yet (fm afas post shows it) or AFAS holds something else: compare the two per entry")
     if (r.outside.length) console.log(`booked in AFAS outside the ledger:\n${r.outside.map((o) => `  ${o.key}: ${eur(o.cents / 100)}`).join("\n")}`)
     if (r.note) console.log(r.note)
-    if (r.differences.length || r.note) process.exitCode = 1
+    const a = r.attachments
+    if (a) {
+      console.log(`documents of posted creditor invoices: ${a.attached} in AFAS, ${a.missing.length} missing${a.withoutDocuments.length ? `; ${a.withoutDocuments.length} invoice(s) have none in the folder` : ""}`)
+      for (const m of a.missing) console.log(`  missing: ${m.voucher} ${m.document}`)
+      if (a.missing.length) console.log("fm afas post --send uploads the missing ones")
+    }
+    if (r.differences.length || r.note || a?.missing.length) process.exitCode = 1
     return
   }
   if (sub === "map") {
