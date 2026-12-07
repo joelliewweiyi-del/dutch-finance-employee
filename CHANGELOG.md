@@ -4,6 +4,12 @@ All notable changes. Dates are when the version was cut.
 
 ## Unreleased
 
+- The daily Qonto fetch downloads each transaction's attachments (receipts, invoices) into
+  `documents/`, where the read step finds them: PDF, JPEG, PNG and text; other types are skipped.
+  An attachment is downloaded once, by its Qonto id (remembered in `state/qonto-attachments-seen.json`)
+  and by content (SHA-256: a receipt Gmail brought already is not saved twice). Qonto's key never goes
+  to the download link. A failed download is a run error and is tried again the next day; the bank
+  lines are saved either way.
 - `fm afas post`: posts the ledger to AFAS entry by entry, dry run by default, with a log of what AFAS
   accepted; a changed entry goes as a reversal plus the new version; a lost answer is settled from
   AFAS, never posted twice; a month with an untyped entry waits. `fm afas check` compares AFAS with

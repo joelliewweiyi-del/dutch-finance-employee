@@ -164,7 +164,9 @@ export async function runAgent(dir, opts = {}) {
         try {
           const q = await fetchQonto(d, { credentials, daysBack: config.sources.qonto.days_back, today, fetchImpl: opts.fetchImpl })
           if (q.skipped === "no Qonto API key stored") missingQonto = true
-          if (q.fetched !== undefined) summary.push(`${q.entity}: fetched ${q.fetched} Qonto transactions`)
+          const n = q.attachments?.saved?.length
+          if (q.fetched !== undefined) summary.push(`${q.entity}: fetched ${q.fetched} Qonto transactions${n ? `, ${n} attachment(s)` : ""}`)
+          for (const err of q.attachments?.errors || []) errors.push(`${name(d)} qonto attachment: ${err}`)
         } catch (err) {
           errors.push(`${name(d)} qonto: ${err.message}`)
         }

@@ -21,7 +21,7 @@ To try it without your own data, run the demo company in [examples/demo-books](.
 
 | Step | What | Who |
 |---|---|---|
-| 1 | Fetch new bank transactions (Qonto), when a key is stored | code |
+| 1 | Fetch new bank transactions (Qonto), when a key is stored, and their attachments into `documents/` | code |
 | 2 | Move each document in `intake/` to the company it belongs to | code; the model only when code cannot tell |
 | 3 | Per company: import the inbox, classify, match, write the BTW reports and the [module](modules.md) reports | code |
 | 4 | Read new invoices and receipts into `inbox/review/`; the gate checks each one a second time, and code checks each one against the books | model, gate, code |
@@ -102,6 +102,12 @@ Secrets never live in the books folder.
 When fetching is on and a company has a Qonto account but its key is missing, the run says:
 `Qonto key "<secret name>" is not stored on this computer, so no bank lines were fetched. Store it as environment variables <PREFIX>_USER and <PREFIX>_SECRET`.
 It says this once per run, even with several accounts or companies.
+
+Attachments on Qonto transactions (PDF, JPEG, PNG, text) are downloaded into `documents/` as
+`qonto-<date>-<id>-<name>`. Each Qonto id is downloaded once and remembered in
+`state/qonto-attachments-seen.json`. A file whose content is already in `documents/` (from Gmail, or
+put there by hand) is not saved again. A download that fails is a run error and is tried again on
+the next run.
 
 With Jev configured and its key missing, the run says:
 `Gate key "<secret name>" is not stored on this computer, so documents are read once without a second check`.
