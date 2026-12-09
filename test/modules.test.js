@@ -384,3 +384,14 @@ test("claims candidate dismissal keys change with the count or total", () => {
   assert.notEqual(key([cost(2082)]), original)
   assert.notEqual(key([cost(581), cost(1500)]), original)
 })
+
+test("cash: a BTW payment of the filed form figure counts as paid, after bookings in the quarter changed", () => {
+  const sale = booking({ date: "2026-08-01", direction: "income", counterparty: "Klant", total_cents: 121000, vat_cents: 21000, base_cents: 100000, btw_type: "binnenland", vat_rate: 21 })
+  // Booked after filing: 35,00 BTW to deduct, so today's 5c is 175,00 while 210 was filed and paid.
+  const late = booking({ date: "2026-09-01", direction: "expense", counterparty: "NL Tool", total_cents: 20167, vat_cents: 3500, base_cents: 16667, btw_type: "binnenland", vat_rate: 21 })
+  const bank = [line("2026-10-26", -21000, "Belastingdienst")]
+  const opts = { start: "2026-07-01", filed: { "2026-Q3": "2026-10-26" } }
+  const q3 = (e) => expectedFlows(e, "2026-12-08", "2027-01-07", "2026-12-07").filter((f) => /BTW 2026-Q3/.test(f.what)).map((f) => f.cents)
+  assert.deepEqual(q3(entity(bank, [sale, late], opts)), [-17500], "without the filed figure the payment is not recognised")
+  assert.deepEqual(q3(entity(bank, [sale, late], { ...opts, filed_figures: { "2026-Q3": { "5c": 210 } } })), [])
+})
