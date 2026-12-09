@@ -83,7 +83,11 @@ export function expectedFlows(e, today, until, coveredUntil = "") {
       const ret = computeReturn(e.bookings, { from, to })
       const owed = ret["5c"]
       // Filing is not paying: a filed return stays owed until the payment shows in the bank.
-      const payment = owed > 0 ? btwPayment(e.bank, [owed, toForm(ret)["5c"] * 100], to, used) : null
+      // Bookings changed after filing move today's 5c away from what was filed and paid: the
+      // payment also matches the filed form figure (a correction is a suppletie, not this payment).
+      const filed5c = e.config.filed_figures?.[q]?.["5c"]
+      const amounts = [owed, toForm(ret)["5c"] * 100, ...(Number.isInteger(filed5c) ? [filed5c * 100] : [])]
+      const payment = owed > 0 ? btwPayment(e.bank, amounts, to, used) : null
       if (payment) used.add(payment.id)
       if (owed > 0 && !payment) flows.push({ date: due < today ? today : due, cents: -owed, what: `BTW ${q}${to >= today ? " (so far)" : filed[q] ? " (filed, not yet paid)" : ""}` })
     }
